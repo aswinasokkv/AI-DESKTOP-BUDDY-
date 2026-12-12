@@ -106,6 +106,7 @@ class VoicePipelineResult:
     stt_ms: int
     llm_ms: int
     tts_ms: int
+    search_queries: list[str]
 
 
 def _encode_header_text(value: str, max_chars: int = 512) -> str:
@@ -218,6 +219,7 @@ def _execute_voice_pipeline(
         stt_ms=stt_res.latency_ms,
         llm_ms=chat_res.latency_ms,
         tts_ms=tts_res.latency_ms,
+        search_queries=chat_res.search_queries,
     )
 
 
@@ -487,6 +489,7 @@ async def voice_lab_ask(
         "answer": result.answer,
         "mood": result.mood,
         "emotion": result.emotion,
+        "search_queries": result.search_queries,
         "processing_ms": result.processing_ms,
         "stt_ms": result.stt_ms,
         "llm_ms": result.llm_ms,

@@ -19,6 +19,7 @@ interface LocalChatItem {
   content: string;
   source: "text" | "voice";
   emotion?: string;
+  searchQueries?: string[];
   audioUrl?: string;
   processingMs?: number;
   createdAt: string;
@@ -136,6 +137,7 @@ export function LiveChatPage({
           content: res.response,
           source: "text",
           emotion: res.emotion,
+          searchQueries: res.search_queries,
           processingMs: res.processing_ms,
           createdAt: res.created_at,
         },
@@ -181,6 +183,7 @@ export function LiveChatPage({
           content: res.answer,
           source: "voice",
           emotion: res.emotion,
+          searchQueries: res.search_queries,
           audioUrl,
           processingMs: res.processing_ms,
           createdAt: new Date().toISOString(),
@@ -305,6 +308,9 @@ export function LiveChatPage({
                   <span className="font-mono">
                     {msg.source === "voice" ? "Voice" : "Text"}
                     {msg.emotion ? ` · ${msg.emotion}` : ""}
+                    {msg.searchQueries && msg.searchQueries.length > 0
+                      ? ` · Google: ${msg.searchQueries[0]}`
+                      : ""}
                     {msg.processingMs ? ` · ${msg.processingMs} ms` : ""}
                   </span>
                   {msg.role === "assistant" && (

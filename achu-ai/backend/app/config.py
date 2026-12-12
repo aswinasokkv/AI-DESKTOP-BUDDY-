@@ -85,6 +85,7 @@ class Settings(BaseSettings):
     openai_api_key: str = Field(default="")
     gemini_api_key: str = Field(default="")
     elevenlabs_api_key: str = Field(default="")
+    serper_api_key: str = Field(default="")
     elevenlabs_voice_id: str = Field(default="JBFqnCBsd6RMkjVDRZzb")
     elevenlabs_model_id: str = Field(default="eleven_v3")
     device_auth_token: str = Field(default="")
@@ -146,6 +147,10 @@ class Settings(BaseSettings):
     @property
     def elevenlabs_configured(self) -> bool:
         return bool(self.elevenlabs_api_key and self.elevenlabs_api_key.strip())
+
+    @property
+    def search_configured(self) -> bool:
+        return bool(self.serper_api_key and self.serper_api_key.strip())
 
     @property
     def resolved_provider(self) -> str:

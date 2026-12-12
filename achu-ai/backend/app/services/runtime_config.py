@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
-from typing import Dict
+from typing import Dict, List, Tuple
 
 from fastapi import HTTPException, status
 from google import genai
@@ -12,6 +13,11 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database.models import AppSetting
+
+GEMINI_FALLBACK_MODELS: List[str] = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
 
 
 @dataclass(frozen=True)
@@ -110,3 +116,41 @@ def get_gemini_client() -> genai.Client:
             detail="GEMINI_API_KEY is not configured on the backend server.",
         )
     return genai.Client(api_key=settings.gemini_api_key.strip())
+
+
+def _is_transient_gemini_error(exc: Exception) -> bool:
+    msg = str(exc).upper()
+    return any(code in msg for code in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "OVERLOADED"))
+
+
+def generate_gemini_with_fallback(
+    client: genai.Client,
+    primary_model: str,
+    contents: object,
+    config: object = None,
+) -> Tuple[object, str]:
+    """Call Gemini generate_content with quick retry and automatic fallback on 503/429 spikes."""
+    candidates: List[str] = [primary_model]
+    for fallback in GEMINI_FALLBACK_MODELS:
+        if fallback not in candidates:
+            candidates.append(fallback)
+
+    last_exc: Exception | None = None
+    for idx, model_name in enumerate(candidates):
+        attempts = 2 if idx == 0 else 1
+        for attempt in range(attempts):
+            try:
+                kwargs: dict = {"model": model_name, "contents": contents}
+                if config is not None:
+                    kwargs["config"] = config
+                resp = client.models.generate_content(**kwargs)
+                return resp, model_name
+            except Exception as exc:
+                last_exc = exc
+                if not _is_transient_gemini_error(exc):
+                    raise
+                if attempt + 1 < attempts:
+                    time.sleep(0.6)
+
+    assert last_exc is not None
+    raise last_exc

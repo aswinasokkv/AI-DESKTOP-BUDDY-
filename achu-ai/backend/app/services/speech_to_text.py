@@ -11,7 +11,11 @@ from fastapi import HTTPException, status
 from google.genai import types as genai_types
 from openai import OpenAIError
 
-from app.services.runtime_config import get_gemini_client, get_openai_client
+from app.services.runtime_config import (
+    generate_gemini_with_fallback,
+    get_gemini_client,
+    get_openai_client,
+)
 
 
 @dataclass(frozen=True)
@@ -43,8 +47,9 @@ def transcribe_wav_audio(
             + lang_hint
         )
         try:
-            response = client.models.generate_content(
-                model=model,
+            response, _used_model = generate_gemini_with_fallback(
+                client=client,
+                primary_model=model,
                 contents=[
                     prompt,
                     genai_types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav"),

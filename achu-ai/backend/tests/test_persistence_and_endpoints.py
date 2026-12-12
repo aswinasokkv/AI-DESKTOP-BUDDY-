@@ -275,3 +275,68 @@ def test_elevenlabs_v3_emotion_tags_and_chat_emotion_stripping(client, monkeypat
     assert captured["json"]["text"].startswith("[excited]")
 
 
+def test_google_search_service_parses_serper_results(client, monkeypatch) -> None:
+    from app.config import get_settings
+    from app.services.web_search import search_google
+
+    monkeypatch.setenv("SERPER_API_KEY", "serper-test-key")
+    get_settings.cache_clear()
+
+    class _FakeSerperResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "answerBox": {"title": "Weather", "answer": "29°C"},
+                "organic": [
+                    {
+                        "title": "Kochi Weather",
+                        "snippet": "Partly cloudy 29°C.",
+                        "displayedLink": "weather.example.com",
+                    }
+                ],
+            }
+
+    monkeypatch.setattr(
+        "app.services.web_search.httpx.post",
+        lambda *_args, **_kwargs: _FakeSerperResponse(),
+    )
+
+    result = search_google("Kochi weather")
+    assert result["query"] == "Kochi weather"
+    assert result["answer_box"]["answer"] == "29°C"
+    assert result["results"][0]["title"] == "Kochi Weather"
+
+
+def test_gemini_fallback_on_503_unavailable(client, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from app.services.runtime_config import generate_gemini_with_fallback
+
+    calls = []
+
+    class _FakeModels:
+        def generate_content(self, **kwargs):
+            calls.append(kwargs["model"])
+            if kwargs["model"] == "gemini-3.5-flash-lite":
+                raise RuntimeError("503 UNAVAILABLE. This model is currently experiencing high demand.")
+            return SimpleNamespace(text="Fallback reply")
+
+    fake_client = SimpleNamespace(models=_FakeModels())
+    monkeypatch.setattr("app.services.runtime_config.time.sleep", lambda _s: None)
+
+    resp, used_model = generate_gemini_with_fallback(
+        client=fake_client,
+        primary_model="gemini-3.5-flash-lite",
+        contents="Hello",
+    )
+    assert resp.text == "Fallback reply"
+    assert used_model == "gemini-3.1-flash-lite"
+    assert calls == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+    ]
+
+
+

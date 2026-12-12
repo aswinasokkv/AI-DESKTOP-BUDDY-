@@ -48,6 +48,7 @@ def health_check(db: Session = Depends(get_db)) -> dict:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "ai_configured": settings.ai_configured,
         "ai_provider": runtime_cfg.provider if runtime_cfg else settings.resolved_provider,
+        "google_search_enabled": settings.search_configured,
         "device_auth_configured": settings.device_auth_configured,
         "ffmpeg_available": ffmpeg_available,
         "database_ok": database_ok,

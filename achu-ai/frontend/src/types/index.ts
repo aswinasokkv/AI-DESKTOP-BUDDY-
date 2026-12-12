@@ -76,6 +76,7 @@ export interface ChatResponse {
   response: string;
   mood: RobotMood;
   emotion?: string;
+  search_queries?: string[];
   model: string;
   processing_ms: number;
   created_at: string;
@@ -98,6 +99,7 @@ export interface VoiceLabAskResponse {
   answer: string;
   mood: RobotMood;
   emotion?: string;
+  search_queries?: string[];
   processing_ms: number;
   stt_ms: number;
   llm_ms: number;

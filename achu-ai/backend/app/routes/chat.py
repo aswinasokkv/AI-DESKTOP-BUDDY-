@@ -76,6 +76,7 @@ def chat_endpoint(
         "mood": chat_res.mood,
         "emotion": chat_res.emotion,
         "model": chat_res.model,
+        "search_queries": chat_res.search_queries,
         "processing_ms": chat_res.latency_ms,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }

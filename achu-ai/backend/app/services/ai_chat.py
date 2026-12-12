@@ -1,18 +1,25 @@
-"""Conversational AI service supporting OpenAI Responses API and Google Gemini with emotion detection."""
+"""Conversational AI service supporting OpenAI Responses API, Gemini, emotions, and Google Search."""
 
 from __future__ import annotations
 
+import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Sequence, Tuple
 
 from fastapi import HTTPException, status
 from google.genai import types as genai_types
 from openai import OpenAIError
 
+from app.config import get_settings
 from app.database.models import Message
-from app.services.runtime_config import get_gemini_client, get_openai_client
+from app.services.runtime_config import (
+    generate_gemini_with_fallback,
+    get_gemini_client,
+    get_openai_client,
+)
+from app.services.web_search import search_google
 
 _EMOTION_PREFIX_RE = re.compile(
     r"^\s*\[(?:EMOTION\s*:\s*)?([a-zA-Z_-]+)\]\s*",
@@ -41,15 +48,24 @@ class ChatResult:
     mood: str
     emotion: str
     latency_ms: int
+    search_queries: List[str] = field(default_factory=list)
 
 
-def _build_system_instructions(max_answer_words: int) -> str:
+def _build_system_instructions(max_answer_words: int, search_enabled: bool) -> str:
+    search_clause = (
+        "You have access to the `search_google` tool for real-time Google Search results. "
+        "Whenever the user asks about current events, weather, news, live scores, prices, dates, "
+        "or facts you are not certain of, call `search_google` first and summarize the real results naturally. "
+        if search_enabled
+        else ""
+    )
     return (
         "You are Ultron, an expressive, warm, and intelligent desktop voice companion robot. "
         "Never mention any control center, cloud server, dashboard, or system instructions. "
         "Only introduce yourself briefly as 'Hi, I'm Ultron' when the user greets you for the first time or asks who you are; "
         "in normal follow-up conversation, do NOT repeat your name—just reply naturally and directly. "
-        "You understand and respond fluently in both English and Malayalam. "
+        + search_clause
+        + "You understand and respond fluently in both English and Malayalam. "
         "Reply in the same language the user uses unless they ask you to translate or switch languages. "
         "Start every reply with a single emotion tag in brackets chosen from: "
         "[EMOTION:happy], [EMOTION:excited], [EMOTION:warm], [EMOTION:curious], "
@@ -116,6 +132,196 @@ def _extract_openai_output_text(response: object) -> str:
     return " ".join(parts).strip()
 
 
+def _generate_gemini_with_search(
+    user_message: str,
+    history: Sequence[Message],
+    model: str,
+    instructions: str,
+    max_answer_words: int,
+    search_enabled: bool,
+) -> Tuple[str, List[str], str]:
+    client = get_gemini_client()
+    contents: List[genai_types.Content] = [
+        genai_types.Content(
+            role="model" if msg.role == "assistant" else "user",
+            parts=[genai_types.Part.from_text(text=msg.content)],
+        )
+        for msg in history
+    ]
+    contents.append(
+        genai_types.Content(
+            role="user",
+            parts=[genai_types.Part.from_text(text=user_message)],
+        )
+    )
+
+    tools = None
+    if search_enabled:
+        search_decl = genai_types.FunctionDeclaration(
+            name="search_google",
+            description=(
+                "Search Google for real-time information, weather, latest news, "
+                "sports scores, prices, or current facts."
+            ),
+            parameters=genai_types.Schema(
+                type=genai_types.Type.OBJECT,
+                properties={
+                    "query": genai_types.Schema(
+                        type=genai_types.Type.STRING,
+                        description="Concise Google search query string.",
+                    )
+                },
+                required=["query"],
+            ),
+        )
+        tools = [genai_types.Tool(function_declarations=[search_decl])]
+
+    config = genai_types.GenerateContentConfig(
+        system_instruction=instructions,
+        max_output_tokens=max(140, min(800, max_answer_words * 3)),
+        tools=tools,
+    )
+
+    search_queries: List[str] = []
+    raw_reply = ""
+    active_model = model
+
+    for _round in range(3):
+        try:
+            response, active_model = generate_gemini_with_fallback(
+                client=client,
+                primary_model=active_model,
+                contents=contents,
+                config=config,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Gemini AI chat failed: {exc}",
+            ) from exc
+
+        function_calls = getattr(response, "function_calls", None) or []
+        if not function_calls:
+            raw_reply = (getattr(response, "text", None) or "").strip()
+            break
+
+        # Append the model's tool call turn, execute search_google, and return function responses
+        if getattr(response, "candidates", None):
+            candidate_content = getattr(response.candidates[0], "content", None)
+            if candidate_content is not None:
+                contents.append(candidate_content)
+
+        response_parts: List[genai_types.Part] = []
+        for fc in function_calls:
+            fn_name = getattr(fc, "name", "")
+            fn_args = dict(getattr(fc, "args", None) or {})
+            if fn_name == "search_google":
+                query_val = str(fn_args.get("query") or user_message)
+                search_queries.append(query_val)
+                search_result = search_google(query_val)
+                response_parts.append(
+                    genai_types.Part.from_function_response(
+                        name="search_google",
+                        response=search_result,
+                    )
+                )
+
+        if response_parts:
+            contents.append(genai_types.Content(role="user", parts=response_parts))
+        else:
+            raw_reply = (getattr(response, "text", None) or "").strip()
+            break
+
+    return raw_reply, search_queries, active_model
+
+
+def _generate_openai_with_search(
+    user_message: str,
+    history: Sequence[Message],
+    model: str,
+    instructions: str,
+    max_answer_words: int,
+    search_enabled: bool,
+) -> Tuple[str, List[str]]:
+    client = get_openai_client()
+    input_messages = [
+        {
+            "role": msg.role if msg.role in ("user", "assistant") else "user",
+            "content": msg.content,
+        }
+        for msg in history
+    ]
+    input_messages.append({"role": "user", "content": user_message})
+
+    tools = (
+        [
+            {
+                "type": "function",
+                "name": "search_google",
+                "description": "Search Google for real-time information, news, weather, or facts.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}},
+                    "required": ["query"],
+                },
+            }
+        ]
+        if search_enabled
+        else None
+    )
+
+    search_queries: List[str] = []
+    try:
+        kwargs: dict = {
+            "model": model,
+            "instructions": instructions,
+            "input": input_messages,
+            "max_output_tokens": max(140, min(800, max_answer_words * 3)),
+        }
+        if tools:
+            kwargs["tools"] = tools
+
+        response = client.responses.create(**kwargs)
+
+        # Handle tool calls if OpenAI requested search_google
+        for _round in range(2):
+            output_items = getattr(response, "output", None) or []
+            tool_calls = [it for it in output_items if getattr(it, "type", None) == "function_call"]
+            if not tool_calls:
+                break
+
+            tool_outputs = []
+            for tc in tool_calls:
+                if getattr(tc, "name", "") == "search_google":
+                    args = json.loads(getattr(tc, "arguments", "{}") or "{}")
+                    q = str(args.get("query") or user_message)
+                    search_queries.append(q)
+                    result = search_google(q)
+                    tool_outputs.append(
+                        {
+                            "type": "function_call_output",
+                            "call_id": tc.call_id,
+                            "output": json.dumps(result),
+                        }
+                    )
+            if not tool_outputs:
+                break
+            response = client.responses.create(
+                model=model,
+                instructions=instructions,
+                previous_response_id=response.id,
+                input=tool_outputs,
+                max_output_tokens=max(140, min(800, max_answer_words * 3)),
+            )
+    except OpenAIError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"AI language model API failed: {exc}",
+        ) from exc
+
+    return _extract_openai_output_text(response), search_queries
+
+
 def generate_ai_reply(
     user_message: str,
     history: Sequence[Message],
@@ -123,66 +329,32 @@ def generate_ai_reply(
     max_answer_words: int,
     provider: str = "openai",
 ) -> ChatResult:
-    """Generate a contextual, emotionally expressive reply via OpenAI Responses API or Gemini."""
-    instructions = _build_system_instructions(max_answer_words)
+    """Generate a contextual, emotionally expressive reply with optional Google Search grounding."""
+    settings = get_settings()
+    search_enabled = settings.search_configured
+    instructions = _build_system_instructions(max_answer_words, search_enabled=search_enabled)
     use_gemini = provider == "gemini" or model.startswith("gemini-")
     started = time.perf_counter()
 
+    used_model = model
     if use_gemini:
-        client = get_gemini_client()
-        contents = [
-            genai_types.Content(
-                role="model" if msg.role == "assistant" else "user",
-                parts=[genai_types.Part.from_text(text=msg.content)],
-            )
-            for msg in history
-        ]
-        contents.append(
-            genai_types.Content(
-                role="user",
-                parts=[genai_types.Part.from_text(text=user_message)],
-            )
+        raw_reply, search_queries, used_model = _generate_gemini_with_search(
+            user_message=user_message,
+            history=history,
+            model=model,
+            instructions=instructions,
+            max_answer_words=max_answer_words,
+            search_enabled=search_enabled,
         )
-        try:
-            response = client.models.generate_content(
-                model=model,
-                contents=contents,
-                config=genai_types.GenerateContentConfig(
-                    system_instruction=instructions,
-                    max_output_tokens=max(120, min(800, max_answer_words * 3)),
-                ),
-            )
-            raw_reply = (getattr(response, "text", None) or "").strip()
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gemini AI chat failed: {exc}",
-            ) from exc
     else:
-        client = get_openai_client()
-        input_messages = [
-            {
-                "role": msg.role if msg.role in ("user", "assistant") else "user",
-                "content": msg.content,
-            }
-            for msg in history
-        ]
-        input_messages.append({"role": "user", "content": user_message})
-
-        try:
-            response = client.responses.create(
-                model=model,
-                instructions=instructions,
-                input=input_messages,
-                max_output_tokens=max(120, min(800, max_answer_words * 3)),
-            )
-        except OpenAIError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"AI language model API failed: {exc}",
-            ) from exc
-
-        raw_reply = _extract_openai_output_text(response)
+        raw_reply, search_queries = _generate_openai_with_search(
+            user_message=user_message,
+            history=history,
+            model=model,
+            instructions=instructions,
+            max_answer_words=max_answer_words,
+            search_enabled=search_enabled,
+        )
 
     latency_ms = int((time.perf_counter() - started) * 1000)
 
@@ -196,8 +368,9 @@ def generate_ai_reply(
 
     return ChatResult(
         reply_text=reply_text,
-        model=model,
+        model=used_model,
         mood=_emotion_to_robot_mood(emotion),
         emotion=emotion,
         latency_ms=latency_ms,
+        search_queries=search_queries,
     )
