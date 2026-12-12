@@ -11,6 +11,7 @@ from fastapi import HTTPException, status
 from google.genai import types as genai_types
 from openai import OpenAIError
 
+from app.security.authentication import redact_secrets
 from app.services.runtime_config import (
     generate_gemini_with_fallback,
     get_gemini_client,
@@ -59,7 +60,7 @@ def transcribe_wav_audio(
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gemini speech-to-text failed: {exc}",
+                detail=f"Gemini speech-to-text failed: {redact_secrets(str(exc))}",
             ) from exc
     else:
         client = get_openai_client()
@@ -78,7 +79,7 @@ def transcribe_wav_audio(
         except OpenAIError as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Speech-to-text API failed: {exc}",
+                detail=f"Speech-to-text API failed: {redact_secrets(str(exc))}",
             ) from exc
 
     latency_ms = int((time.perf_counter() - started) * 1000)

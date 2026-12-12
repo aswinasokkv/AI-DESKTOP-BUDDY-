@@ -108,3 +108,17 @@ def test_rate_limiter_enforces_limit(client, monkeypatch) -> None:
     assert client.post("/api/robot/status-update", headers=headers, json=payload).status_code == 200
     third = client.post("/api/robot/status-update", headers=headers, json=payload)
     assert third.status_code == 429
+
+
+def test_redact_secrets_scrubs_configured_keys_and_patterns(client) -> None:
+    from app.security.authentication import redact_secrets
+
+    leaked = (
+        "Auth failed for sk-test-super-secret-key-9999 and "
+        "device-secret-token-abcdef and sk_abcdef1234567890"
+    )
+    cleaned = redact_secrets(leaked)
+    assert "sk-test-super-secret-key-9999" not in cleaned
+    assert "device-secret-token-abcdef" not in cleaned
+    assert "sk_abcdef1234567890" not in cleaned
+    assert "[REDACTED]" in cleaned

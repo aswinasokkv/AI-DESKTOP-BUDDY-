@@ -120,8 +120,10 @@ class Settings(BaseSettings):
     default_memory_window: int = Field(default=12, ge=0, le=50)
     ffmpeg_path: str = Field(default="")
 
-    # Persistence (SQLite now, PostgreSQL-compatible SQLAlchemy URL later)
-    database_url: str = Field(default="sqlite:///./achu_ai.db")
+    # Persistence (SQLite locally or /tmp on Vercel serverless; PostgreSQL recommended in production)
+    database_url: str = Field(
+        default="sqlite:////tmp/achu_ai.db" if os.getenv("VERCEL") else "sqlite:///./achu_ai.db"
+    )
 
     # Security & telemetry
     rate_limit_requests: int = Field(default=60, ge=1)
@@ -134,6 +136,11 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> List[str]:
         origins = [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+        vercel_url = os.getenv("VERCEL_URL", "").strip()
+        if vercel_url:
+            origin = vercel_url if vercel_url.startswith("http") else f"https://{vercel_url}"
+            if origin not in origins:
+                origins.append(origin)
         return origins or ["http://localhost:5173"]
 
     @property

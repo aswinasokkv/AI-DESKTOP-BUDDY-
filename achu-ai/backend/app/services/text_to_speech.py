@@ -15,6 +15,7 @@ from fastapi import HTTPException, status
 from openai import OpenAIError
 
 from app.config import get_settings
+from app.security.authentication import redact_secrets
 from app.services.audio_converter import convert_audio_to_pcm
 from app.services.http_pool import get_http_client
 from app.services.runtime_config import get_openai_client
@@ -226,11 +227,11 @@ def _synthesize_elevenlabs_mp3(
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"ElevenLabs network error: {exc}",
+            detail=f"ElevenLabs network error: {redact_secrets(str(exc))}",
         ) from exc
 
     if resp.status_code >= 400:
-        detail_msg = resp.text[:300]
+        detail_msg = redact_secrets(resp.text[:300])
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"ElevenLabs TTS API failed ({resp.status_code}): {detail_msg}",
@@ -296,7 +297,7 @@ def synthesize_speech_pcm(
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Edge TTS synthesis failed: {exc}",
+                detail=f"Edge TTS synthesis failed: {redact_secrets(str(exc))}",
             ) from exc
 
         if not mp3_bytes:
@@ -332,7 +333,7 @@ def synthesize_speech_pcm(
     except OpenAIError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Text-to-speech API failed: {exc}",
+            detail=f"Text-to-speech API failed: {redact_secrets(str(exc))}",
         ) from exc
 
     pcm_bytes = convert_audio_to_pcm(wav_bytes, input_format="wav")

@@ -3,10 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 /**
  * Vercel Server-Side API Proxy (/api/* -> BACKEND_URL/api/*)
  *
- * Runs on Vercel's server side so:
- * 1. The backend Render/Cloud URL stays server-side via BACKEND_URL.
- * 2. Browser calls stay same-origin (no CORS preflight latency).
- * 3. Multipart WAV uploads and raw 16kHz PCM audio streams pass through intact.
+ * Uses the Vercel Service Binding env variable (`BACKEND_URL`) injected at runtime
+ * on the `frontend` service to communicate internally with the `backend` service.
  */
 export const config = {
   api: {
@@ -39,9 +37,7 @@ function readRawBody(req: IncomingMessage): Promise<Buffer> {
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
-  const backendBase = (process.env.BACKEND_URL || process.env.VITE_API_BASE_URL || "")
-    .trim()
-    .replace(/\/+$/, "");
+  const backendBase = (process.env.BACKEND_URL || "").trim();
 
   if (!backendBase) {
     res.statusCode = 503;
@@ -49,14 +45,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     res.end(
       JSON.stringify({
         detail:
-          "BACKEND_URL is not configured in Vercel environment variables. Set BACKEND_URL to your deployed FastAPI backend URL.",
+          "BACKEND_URL service binding is not available. Ensure the `backend` service binding is configured in root vercel.json and run via `vercel dev` or Vercel deployment.",
       })
     );
     return;
   }
 
-  const incomingUrl = req.url || "/api/health";
-  const targetUrl = `${backendBase}${incomingUrl.startsWith("/") ? incomingUrl : `/${incomingUrl}`}`;
+  const incomingPath = (req.url || "/api/health").replace(/^\/+/, "");
+  const targetUrl = new URL(incomingPath, backendBase.endsWith("/") ? backendBase : `${backendBase}/`);
 
   const forwardHeaders: Record<string, string> = {};
   for (const [key, value] of Object.entries(req.headers)) {

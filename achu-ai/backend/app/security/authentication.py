@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -30,6 +31,31 @@ def mask_token(raw_token: str) -> str:
     if len(cleaned) <= 4:
         return "••••"
     return f"••••{cleaned[-4:]}"
+
+
+_KEY_PATTERN_RE = re.compile(
+    r"(?:sk-[A-Za-z0-9_-]{12,}|sk_[A-Za-z0-9]{12,}|AIza[A-Za-z0-9_-]{20,}|AQ\.[A-Za-z0-9_-]{20,}|github_pat_[A-Za-z0-9_]{20,})"
+)
+
+
+def redact_secrets(text: str) -> str:
+    """Scrub any configured backend secrets or key-like tokens from error messages and logs."""
+    if not text:
+        return text
+    settings = get_settings()
+    scrubbed = str(text)
+    for secret in (
+        settings.openai_api_key,
+        settings.gemini_api_key,
+        settings.elevenlabs_api_key,
+        settings.serper_api_key,
+        settings.device_auth_token,
+        settings.dashboard_access_token,
+    ):
+        val = (secret or "").strip()
+        if val and len(val) >= 6:
+            scrubbed = scrubbed.replace(val, "[REDACTED]")
+    return _KEY_PATTERN_RE.sub("[REDACTED]", scrubbed)
 
 
 def _extract_bearer(authorization: Optional[str]) -> Optional[str]:

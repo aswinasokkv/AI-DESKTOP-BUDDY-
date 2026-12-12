@@ -236,18 +236,18 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
             <div className="flex items-center justify-between text-xs">
               <span className="inline-flex items-center gap-1.5 font-medium text-zinc-200">
                 <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                <span>OpenAI API Key Status</span>
+                <span>AI Provider Key Status</span>
               </span>
               <span
                 className={`font-mono ${
                   settings?.openai_configured ? "text-emerald-300" : "text-amber-300"
                 }`}
               >
-                {settings?.openai_configured ? "Configured (Backend Env)" : "Missing"}
+                {settings?.openai_configured ? "Configured (Server Env)" : "Missing"}
               </span>
             </div>
             <p className="text-xs text-zinc-400">
-              API keys live exclusively in backend environment variables and are never sent to the browser or ESP32.
+              All API keys (Gemini, OpenAI, ElevenLabs, Google Search) are stored exclusively in server environment variables and are never sent to the browser or ESP32.
             </p>
           </div>
 

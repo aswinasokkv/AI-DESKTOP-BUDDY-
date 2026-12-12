@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 import httpx
 
 from app.config import get_settings
+from app.security.authentication import redact_secrets
 from app.services.http_pool import get_http_client
 
 
@@ -34,7 +35,7 @@ def search_google(query: str, max_results: int = 5) -> Dict[str, Any]:
         resp.raise_for_status()
         data = resp.json()
     except Exception as exc:
-        return {"error": f"Google search request failed: {exc}", "results": []}
+        return {"error": f"Google search request failed: {redact_secrets(str(exc))}", "results": []}
 
     payload: Dict[str, Any] = {"query": cleaned_query, "results": []}
 

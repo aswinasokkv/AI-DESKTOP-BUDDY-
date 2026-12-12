@@ -14,6 +14,7 @@ from openai import OpenAIError
 
 from app.config import get_settings
 from app.database.models import Message
+from app.security.authentication import redact_secrets
 from app.services.runtime_config import (
     generate_gemini_with_fallback,
     get_gemini_client,
@@ -197,7 +198,7 @@ def _generate_gemini_with_search(
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gemini AI chat failed: {exc}",
+                detail=f"Gemini AI chat failed: {redact_secrets(str(exc))}",
             ) from exc
 
         function_calls = getattr(response, "function_calls", None) or []
@@ -316,7 +317,7 @@ def _generate_openai_with_search(
     except OpenAIError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"AI language model API failed: {exc}",
+            detail=f"AI language model API failed: {redact_secrets(str(exc))}",
         ) from exc
 
     return _extract_openai_output_text(response), search_queries
