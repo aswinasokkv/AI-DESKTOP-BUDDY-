@@ -1,10 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 /**
- * Vercel Server-Side API Proxy (/api/* -> BACKEND_URL/api/*)
+ * Vercel Server-Side API Proxy (/api/* -> api/proxy?path=$1 -> BACKEND_URL/api/*)
  *
- * Uses the Vercel Service Binding env variable (`BACKEND_URL`) injected at runtime
- * on the `frontend` service to communicate internally with the `backend` service.
+ * - Routes 1-segment and multi-segment /api/* paths reliably under Vite preset.
+ * - Strips accept-encoding / content-encoding so Node fetch decompression
+ *   never causes ERR_CONTENT_DECODING_FAILED in browsers.
  */
 export const config = {
   api: {
@@ -12,7 +13,7 @@ export const config = {
   },
 };
 
-const HOP_BY_HOP_HEADERS = new Set([
+const REQUEST_SKIP_HEADERS = new Set([
   "connection",
   "keep-alive",
   "proxy-authenticate",
@@ -23,6 +24,20 @@ const HOP_BY_HOP_HEADERS = new Set([
   "upgrade",
   "host",
   "content-length",
+  "accept-encoding",
+]);
+
+const RESPONSE_SKIP_HEADERS = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "content-length",
+  "content-encoding",
 ]);
 
 function readRawBody(req: IncomingMessage): Promise<Buffer> {
@@ -45,20 +60,36 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     res.end(
       JSON.stringify({
         detail:
-          "BACKEND_URL is not configured in Vercel environment variables. Set BACKEND_URL to your deployed Render backend URL (e.g. https://achu-ai-backend.onrender.com).",
+          "BACKEND_URL is not configured in Vercel environment variables. Set BACKEND_URL to your Render backend URL.",
       })
     );
     return;
   }
 
-  const incomingPath = (req.url || "/api/health").replace(/^\/+/, "");
-  const targetUrl = new URL(incomingPath, backendBase.endsWith("/") ? backendBase : `${backendBase}/`);
+  const parsed = new URL(req.url || "/api/proxy", "http://localhost");
+  const subPath = (parsed.searchParams.get("path") || "").replace(/^\/+/, "");
+  parsed.searchParams.delete("path");
+  const remainingQs = parsed.searchParams.toString();
+
+  let apiPath = "/api/health";
+  if (subPath) {
+    apiPath = `/api/${subPath}`;
+  } else if (parsed.pathname && parsed.pathname !== "/api/proxy") {
+    apiPath = parsed.pathname.startsWith("/api/")
+      ? parsed.pathname
+      : `/api/${parsed.pathname.replace(/^\/+/, "")}`;
+  }
+
+  const baseNormalized = backendBase.endsWith("/") ? backendBase : `${backendBase}/`;
+  const relativeTarget = (remainingQs ? `${apiPath}?${remainingQs}` : apiPath).replace(/^\/+/, "");
+  const targetUrl = new URL(relativeTarget, baseNormalized);
 
   const forwardHeaders: Record<string, string> = {};
   for (const [key, value] of Object.entries(req.headers)) {
-    if (!value || HOP_BY_HOP_HEADERS.has(key.toLowerCase())) continue;
+    if (!value || REQUEST_SKIP_HEADERS.has(key.toLowerCase())) continue;
     forwardHeaders[key] = Array.isArray(value) ? value.join(", ") : value;
   }
+  forwardHeaders["accept-encoding"] = "identity";
 
   const method = (req.method || "GET").toUpperCase();
   const hasBody = method !== "GET" && method !== "HEAD";
@@ -71,14 +102,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       body: bodyBuffer && bodyBuffer.length > 0 ? bodyBuffer : undefined,
     });
 
+    const arrayBuf = await upstream.arrayBuffer();
+    const outBuffer = Buffer.from(arrayBuf);
+
     res.statusCode = upstream.status;
     upstream.headers.forEach((value, key) => {
-      if (HOP_BY_HOP_HEADERS.has(key.toLowerCase())) return;
+      if (RESPONSE_SKIP_HEADERS.has(key.toLowerCase())) return;
       res.setHeader(key, value);
     });
-
-    const arrayBuf = await upstream.arrayBuffer();
-    res.end(Buffer.from(arrayBuf));
+    res.setHeader("Content-Length", String(outBuffer.length));
+    res.end(outBuffer);
   } catch (err) {
     res.statusCode = 502;
     res.setHeader("Content-Type", "application/json");
