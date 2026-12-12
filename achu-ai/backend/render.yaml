@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: achu-ai-backend
+    name: ultron-ai-backend
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
@@ -9,19 +9,23 @@ services:
     envVars:
       - key: ENVIRONMENT
         value: production
+      - key: AI_PROVIDER
+        value: gemini
+      - key: GEMINI_API_KEY
+        sync: false
       - key: OPENAI_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
+        value: JBFqnCBsd6RMkjVDRZzb
+      - key: ELEVENLABS_MODEL_ID
+        value: eleven_v3
+      - key: SERPER_API_KEY
         sync: false
       - key: DEVICE_AUTH_TOKEN
         generateValue: true
-      - key: OPENAI_STT_MODEL
-        value: gpt-4o-mini-transcribe
-      - key: OPENAI_CHAT_MODEL
-        value: gpt-4.1-mini
-      - key: OPENAI_TTS_MODEL
-        value: gpt-4o-mini-tts
-      - key: OPENAI_TTS_VOICE
-        value: alloy
       - key: DATABASE_URL
         value: sqlite:///./achu_ai.db
       - key: CORS_ORIGINS
-        value: https://your-vercel-app.vercel.app
+        value: https://ai-desktop-buddy.vercel.app

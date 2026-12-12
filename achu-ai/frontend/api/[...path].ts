@@ -37,7 +37,7 @@ function readRawBody(req: IncomingMessage): Promise<Buffer> {
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
-  const backendBase = (process.env.BACKEND_URL || "").trim();
+  const backendBase = (process.env.BACKEND_URL || process.env.VITE_API_BASE_URL || "").trim();
 
   if (!backendBase) {
     res.statusCode = 503;
@@ -45,7 +45,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     res.end(
       JSON.stringify({
         detail:
-          "BACKEND_URL service binding is not available. Ensure the `backend` service binding is configured in root vercel.json and run via `vercel dev` or Vercel deployment.",
+          "BACKEND_URL is not configured in Vercel environment variables. Set BACKEND_URL to your deployed Render backend URL (e.g. https://achu-ai-backend.onrender.com).",
       })
     );
     return;

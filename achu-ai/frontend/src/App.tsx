@@ -96,10 +96,14 @@ export function App() {
     };
     document.addEventListener("visibilitychange", onVisibility);
 
-    // Real-time Server-Sent Events stream directly against FastAPI backend
+    // Real-time Server-Sent Events stream when connecting directly to FastAPI / Vite proxy
     const rawBase = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+    const useSse =
+      Boolean(rawBase) ||
+      window.location.hostname === "127.0.0.1" ||
+      window.location.hostname === "localhost";
     let evtSource: EventSource | null = null;
-    if (typeof EventSource !== "undefined") {
+    if (useSse && typeof EventSource !== "undefined") {
       evtSource = new EventSource(`${rawBase}/api/robot/events`);
       evtSource.onmessage = () => {
         void refreshTelemetry();

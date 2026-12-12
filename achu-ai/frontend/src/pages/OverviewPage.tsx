@@ -100,7 +100,7 @@ export function OverviewPage({
 
       {health && !health.ai_configured && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-          OPENAI_API_KEY is not configured on the backend server yet. Set it in backend environment variables to enable live voice and AI chat.
+          No AI provider API key is configured on the backend server yet. Set GEMINI_API_KEY (or OPENAI_API_KEY) in your backend / Vercel environment variables and redeploy.
         </div>
       )}
 

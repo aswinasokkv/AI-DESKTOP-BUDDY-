@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
+from pathlib import Path
 from typing import List
 
 from pydantic import Field
@@ -65,11 +66,14 @@ SUPPORTED_TTS_MODELS = [
 ]
 
 
+_DEFAULT_ENV_FILE = str(Path(__file__).resolve().parents[1] / ".env")
+
+
 class Settings(BaseSettings):
     """Application settings bound to environment variables / .env."""
 
     model_config = SettingsConfigDict(
-        env_file=os.getenv("ENV_FILE", ".env"),
+        env_file=os.getenv("ENV_FILE", _DEFAULT_ENV_FILE),
         env_file_encoding="utf-8",
         extra="ignore",
     )
