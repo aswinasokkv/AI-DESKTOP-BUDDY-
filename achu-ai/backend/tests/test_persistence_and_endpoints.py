@@ -201,7 +201,11 @@ def test_elevenlabs_tts_routes_voice_id_and_requires_api_key(client, monkeypatch
         captured["json"] = kwargs.get("json")
         return _FakeHttpResponse()
 
-    monkeypatch.setattr("app.services.text_to_speech.httpx.post", _fake_httpx_post)
+    class _FakePool:
+        def post(self, url, **kwargs):
+            return _fake_httpx_post(url, **kwargs)
+
+    monkeypatch.setattr("app.services.text_to_speech.get_http_client", lambda: _FakePool())
     # Stub convert_audio_to_pcm input_format or pass wav via convert_audio_to_pcm
     monkeypatch.setattr(
         "app.services.text_to_speech.convert_audio_to_pcm",
@@ -254,7 +258,11 @@ def test_elevenlabs_v3_emotion_tags_and_chat_emotion_stripping(client, monkeypat
         captured["json"] = kwargs.get("json")
         return _FakeHttpResponse()
 
-    monkeypatch.setattr("app.services.text_to_speech.httpx.post", _fake_httpx_post)
+    class _FakePool:
+        def post(self, url, **kwargs):
+            return _fake_httpx_post(url, **kwargs)
+
+    monkeypatch.setattr("app.services.text_to_speech.get_http_client", lambda: _FakePool())
     monkeypatch.setattr(
         "app.services.text_to_speech.convert_audio_to_pcm",
         lambda data, input_format="mp3": b"\x02\x00" * 2000,
@@ -298,9 +306,13 @@ def test_google_search_service_parses_serper_results(client, monkeypatch) -> Non
                 ],
             }
 
+    class _FakeSerperPool:
+        def post(self, *_args, **_kwargs):
+            return _FakeSerperResponse()
+
     monkeypatch.setattr(
-        "app.services.web_search.httpx.post",
-        lambda *_args, **_kwargs: _FakeSerperResponse(),
+        "app.services.web_search.get_http_client",
+        lambda: _FakeSerperPool(),
     )
 
     result = search_google("Kochi weather")
@@ -337,6 +349,31 @@ def test_gemini_fallback_on_503_unavailable(client, monkeypatch) -> None:
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
     ]
+
+
+def test_realtime_bus_publishes_events_on_status_update(client) -> None:
+    import asyncio
+    from app.services.realtime_bus import realtime_bus
+
+    async def _exercise():
+        loop = asyncio.get_running_loop()
+        q = realtime_bus.subscribe(loop)
+        try:
+            resp = client.post(
+                "/api/robot/status-update",
+                headers={"X-Device-Token": "device-secret-token-abcdef"},
+                json={"device_id": "ultron-esp32-01", "state": "listening"},
+            )
+            assert resp.status_code == 200
+            await asyncio.sleep(0.05)
+            assert not q.empty()
+            msg = await q.get()
+            assert '"robot_status"' in msg
+            assert '"LISTENING"' in msg
+        finally:
+            realtime_bus.unsubscribe(loop, q)
+
+    asyncio.run(_exercise())
 
 
 

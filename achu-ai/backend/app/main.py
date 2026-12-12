@@ -7,11 +7,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import get_settings
 from app.database.database import init_db
 from app.routes import chat, conversations, health, robot, settings as settings_routes
+from app.services.http_pool import close_http_client
 
 settings = get_settings()
 
@@ -24,10 +27,13 @@ logger = logging.getLogger("achu_ai")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Initialize persistent database tables on startup."""
+    """Initialize persistent database tables on startup and close HTTP pool on exit."""
     init_db()
     logger.info("ACHU AI Control Center backend initialized (env=%s)", settings.environment)
-    yield
+    try:
+        yield
+    finally:
+        close_http_client()
 
 
 app = FastAPI(
@@ -36,6 +42,29 @@ app = FastAPI(
     description="Cloud voice pipeline and control center backend for ULTRON AI / ACHU AI ESP32-C3 robot.",
     lifespan=lifespan,
 )
+
+_UNCOMPRESSED_PATHS = {
+    "/api/robot/ask",
+    "/api/robot/text-to-speech",
+    "/api/robot/events",
+}
+
+
+class SelectiveGZipMiddleware:
+    """Compress JSON API responses while keeping binary PCM streams and SSE raw."""
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 500) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope.get("path") in _UNCOMPRESSED_PATHS:
+            await self.app(scope, receive, send)
+            return
+        await self.gzip(scope, receive, send)
+
+
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=500)
 
 app.add_middleware(
     CORSMiddleware,

@@ -1,11 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { ShellLayout } from "./components/ShellLayout";
-import { HistoryPage } from "./pages/HistoryPage";
-import { LiveChatPage } from "./pages/LiveChatPage";
 import { OverviewPage } from "./pages/OverviewPage";
-import { RobotMonitorPage } from "./pages/RobotMonitorPage";
-import { SettingsPage } from "./pages/SettingsPage";
-import { VoiceLabPage } from "./pages/VoiceLabPage";
 import { api } from "./services/api";
 import type {
   AnalyticsResponse,
@@ -14,6 +9,31 @@ import type {
   RobotStatusResponse,
   RuntimeSettingsResponse,
 } from "./types";
+
+const LiveChatPage = lazy(() =>
+  import("./pages/LiveChatPage").then((m) => ({ default: m.LiveChatPage }))
+);
+const VoiceLabPage = lazy(() =>
+  import("./pages/VoiceLabPage").then((m) => ({ default: m.VoiceLabPage }))
+);
+const RobotMonitorPage = lazy(() =>
+  import("./pages/RobotMonitorPage").then((m) => ({ default: m.RobotMonitorPage }))
+);
+const HistoryPage = lazy(() =>
+  import("./pages/HistoryPage").then((m) => ({ default: m.HistoryPage }))
+);
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
+);
+
+function SectionSkeleton() {
+  return (
+    <div className="space-y-4">
+      <div className="glass-panel h-24 animate-pulse bg-[#181818]" />
+      <div className="glass-panel h-72 animate-pulse bg-[#181818]" />
+    </div>
+  );
+}
 
 function initialSessionId(): string {
   const existing = window.localStorage.getItem("achu_active_session");
@@ -51,7 +71,7 @@ export function App() {
       setError(
         err instanceof Error
           ? err.message
-          : "Unable to reach ULTRON AI cloud backend. Check VITE_API_BASE_URL and server status."
+          : "Unable to reach ULTRON AI cloud backend. Check BACKEND_URL or VITE_API_BASE_URL."
       );
     } finally {
       setLoading(false);
@@ -60,11 +80,39 @@ export function App() {
 
   useEffect(() => {
     void refreshTelemetry();
+
+    // Adaptive polling: faster when actively viewing Monitor/Overview, paused when tab hidden
+    const intervalMs = section === "monitor" || section === "overview" ? 5000 : 12000;
     const timer = window.setInterval(() => {
-      void refreshTelemetry();
-    }, 10000);
-    return () => window.clearInterval(timer);
-  }, [refreshTelemetry]);
+      if (document.visibilityState === "visible") {
+        void refreshTelemetry();
+      }
+    }, intervalMs);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshTelemetry();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    // Real-time Server-Sent Events stream when connecting directly to FastAPI / Vite proxy
+    const rawBase = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+    const useSse = Boolean(rawBase) || window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+    let evtSource: EventSource | null = null;
+    if (useSse && typeof EventSource !== "undefined") {
+      evtSource = new EventSource(`${rawBase}/api/robot/events`);
+      evtSource.onmessage = () => {
+        void refreshTelemetry();
+      };
+    }
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      evtSource?.close();
+    };
+  }, [refreshTelemetry, section]);
 
   const handleSessionChange = (nextSessionId: string) => {
     setActiveSessionId(nextSessionId);
@@ -89,47 +137,49 @@ export function App() {
         />
       )}
 
-      {section === "chat" && (
-        <LiveChatPage
-          activeSessionId={activeSessionId}
-          onSessionChange={handleSessionChange}
-          onActivityCompleted={() => void refreshTelemetry()}
-        />
-      )}
+      <Suspense fallback={<SectionSkeleton />}>
+        {section === "chat" && (
+          <LiveChatPage
+            activeSessionId={activeSessionId}
+            onSessionChange={handleSessionChange}
+            onActivityCompleted={() => void refreshTelemetry()}
+          />
+        )}
 
-      {section === "voicelab" && (
-        <VoiceLabPage
-          settings={settings}
-          onActivityCompleted={() => void refreshTelemetry()}
-        />
-      )}
+        {section === "voicelab" && (
+          <VoiceLabPage
+            settings={settings}
+            onActivityCompleted={() => void refreshTelemetry()}
+          />
+        )}
 
-      {section === "monitor" && (
-        <RobotMonitorPage
-          robotStatus={robotStatus}
-          onRefresh={() => void refreshTelemetry()}
-        />
-      )}
+        {section === "monitor" && (
+          <RobotMonitorPage
+            robotStatus={robotStatus}
+            onRefresh={() => void refreshTelemetry()}
+          />
+        )}
 
-      {section === "history" && (
-        <HistoryPage
-          onOpenInChat={(sessionId) => {
-            handleSessionChange(sessionId);
-            setSection("chat");
-          }}
-          onActivityChanged={() => void refreshTelemetry()}
-        />
-      )}
+        {section === "history" && (
+          <HistoryPage
+            onOpenInChat={(sessionId) => {
+              handleSessionChange(sessionId);
+              setSection("chat");
+            }}
+            onActivityChanged={() => void refreshTelemetry()}
+          />
+        )}
 
-      {section === "settings" && (
-        <SettingsPage
-          settings={settings}
-          onSettingsUpdated={(next) => {
-            setSettings(next);
-            void refreshTelemetry();
-          }}
-        />
-      )}
+        {section === "settings" && (
+          <SettingsPage
+            settings={settings}
+            onSettingsUpdated={(next) => {
+              setSettings(next);
+              void refreshTelemetry();
+            }}
+          />
+        )}
+      </Suspense>
     </ShellLayout>
   );
 }

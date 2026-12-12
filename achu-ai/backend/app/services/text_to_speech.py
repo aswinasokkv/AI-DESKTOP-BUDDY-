@@ -16,6 +16,7 @@ from openai import OpenAIError
 
 from app.config import get_settings
 from app.services.audio_converter import convert_audio_to_pcm
+from app.services.http_pool import get_http_client
 from app.services.runtime_config import get_openai_client
 
 _MALAYALAM_RE = re.compile(r"[\u0D00-\u0D7F]")
@@ -206,7 +207,8 @@ def _synthesize_elevenlabs_mp3(
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{resolved_voice_id}"
 
     try:
-        resp = httpx.post(
+        http_client = get_http_client()
+        resp = http_client.post(
             url,
             params={"output_format": "mp3_44100_128"},
             headers={

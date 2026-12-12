@@ -7,6 +7,7 @@ from typing import List, Optional
 from sqlalchemy.orm import Session
 
 from app.database.models import ConversationSession, DeviceStatus, Message, utcnow
+from app.services.realtime_bus import realtime_bus
 
 
 def get_or_create_session(
@@ -104,6 +105,15 @@ def record_conversation_turn(
     session_obj.updated_at = utcnow()
     db.commit()
     db.refresh(session_obj)
+    realtime_bus.publish(
+        "conversation_turn",
+        {
+            "session_id": session_obj.session_id,
+            "device_id": session_obj.device_id,
+            "mood": mood,
+            "processing_ms": processing_ms,
+        },
+    )
     return session_obj
 
 
@@ -163,4 +173,14 @@ def upsert_device_status(
     device.updated_at = now
     db.commit()
     db.refresh(device)
+    realtime_bus.publish(
+        "robot_status",
+        {
+            "device_id": device.device_id,
+            "state": device.state,
+            "mood": device.mood,
+            "wifi_rssi": device.wifi_rssi,
+            "last_heartbeat": device.last_heartbeat.isoformat() if device.last_heartbeat else None,
+        },
+    )
     return device

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import json
 import time
 import uuid
 from dataclasses import dataclass
@@ -10,7 +12,8 @@ from datetime import datetime, timezone
 from typing import Literal, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -27,6 +30,7 @@ from app.services.conversation_store import (
     record_conversation_turn,
     upsert_device_status,
 )
+from app.services.realtime_bus import realtime_bus
 from app.services.runtime_config import get_effective_config
 from app.services.speech_to_text import transcribe_wav_audio
 from app.services.text_to_speech import synthesize_speech_pcm
@@ -502,3 +506,37 @@ async def voice_lab_ask(
         },
         "pcm_base64": base64.b64encode(result.pcm_bytes).decode("ascii"),
     }
+
+
+@router.get("/robot/events")
+async def robot_events_stream(
+    request: Request,
+    _dash: None = Depends(require_dashboard_auth),
+) -> StreamingResponse:
+    """Server-Sent Events stream pushing instant robot state and conversation updates."""
+    loop = asyncio.get_running_loop()
+    queue = realtime_bus.subscribe(loop)
+
+    async def event_generator():
+        try:
+            yield f"data: {json.dumps({'type': 'connected'})}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    payload = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield f"data: {payload}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            realtime_bus.unsubscribe(loop, queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

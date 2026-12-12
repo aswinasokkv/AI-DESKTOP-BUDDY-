@@ -166,9 +166,10 @@ pytest -v
 1. In Vercel, import your GitHub repository.
 2. Set **Root Directory** to `achu-ai/frontend`.
 3. Framework preset: **Vite** (`npm run build`, output `dist`).
-4. Add Environment Variable:
-   - `VITE_API_BASE_URL=https://your-achu-ai-backend.onrender.com`
-5. Deploy, then add your Vercel URL to `CORS_ORIGINS` on Render.
+4. Add Environment Variables in Vercel:
+   - `BACKEND_URL=https://your-achu-ai-backend.onrender.com` *(recommended: routes all `/api/*` requests through Vercel's server-side proxy [api/[...path].ts](api/[...path].ts) with zero CORS preflight delay)*.
+   - Optional: also set `VITE_API_BASE_URL=https://your-achu-ai-backend.onrender.com` if you want direct browser EventSource (`/api/robot/events`) real-time streaming from Render.
+5. Deploy, then add your Vercel URL (`https://your-frontend.vercel.app`) to `CORS_ORIGINS` on Render.
 
 ---
 

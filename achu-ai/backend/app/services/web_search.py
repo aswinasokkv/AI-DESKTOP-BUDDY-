@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 import httpx
 
 from app.config import get_settings
+from app.services.http_pool import get_http_client
 
 
 def search_google(query: str, max_results: int = 5) -> Dict[str, Any]:
@@ -20,7 +21,8 @@ def search_google(query: str, max_results: int = 5) -> Dict[str, Any]:
         return {"error": "Search query cannot be empty.", "results": []}
 
     try:
-        resp = httpx.post(
+        http_client = get_http_client()
+        resp = http_client.post(
             "https://google.serper.dev/search",
             headers={
                 "X-API-KEY": settings.serper_api_key.strip(),
