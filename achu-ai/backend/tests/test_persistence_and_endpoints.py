@@ -1,0 +1,277 @@
+"""API endpoint, persistence, and end-to-end voice pipeline tests."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from urllib.parse import unquote
+
+from tests.conftest import build_sine_wav_bytes
+
+
+class _FakeSpeechResponse:
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def read(self) -> bytes:
+        return self._payload
+
+
+class _FakeOpenAIClient:
+    """Stub OpenAI SDK client capturing arguments and returning deterministic responses."""
+
+    def __init__(self, transcript: str = "Hello Ultron", reply: str = "Hello! I am ready to help.") -> None:
+        self.captured_histories: list[list[dict]] = []
+        self._transcript = transcript
+        self._reply = reply
+
+        self.audio = SimpleNamespace(
+            transcriptions=SimpleNamespace(create=self._transcribe),
+            speech=SimpleNamespace(create=self._speak),
+        )
+        self.responses = SimpleNamespace(create=self._respond)
+
+    def _transcribe(self, **_kwargs):
+        return SimpleNamespace(text=self._transcript)
+
+    def _respond(self, **kwargs):
+        self.captured_histories.append(list(kwargs.get("input", [])))
+        return SimpleNamespace(output_text=self._reply)
+
+    def _speak(self, **_kwargs):
+        # Return valid 24 kHz WAV so FFmpeg converts it down to 16 kHz mono s16le PCM
+        wav_bytes = build_sine_wav_bytes(sample_rate=24000, channels=1, duration_seconds=0.3)
+        return _FakeSpeechResponse(wav_bytes)
+
+
+def test_health_and_robot_status_endpoints(client) -> None:
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    h = health.json()
+    assert h["status"] == "ok"
+    assert h["database_ok"] is True
+    assert h["ffmpeg_available"] is True
+    assert h["models"]["chat"] == "gpt-4.1-mini"
+    assert h["models"]["stt"] == "gpt-4o-mini-transcribe"
+    assert h["models"]["tts"] == "gpt-4o-mini-tts"
+
+    # Update robot telemetry and query GET /api/robot/status
+    client.post(
+        "/api/robot/status-update",
+        headers={"X-Device-Token": "device-secret-token-abcdef"},
+        json={
+            "device_id": "ultron-esp32-01",
+            "state": "listening",
+            "wifi_rssi": -48,
+            "ip_address": "192.168.1.42",
+            "sample_rate": 16000,
+            "mic_status": "INMP441 ready",
+            "speaker_status": "MAX98357A ready",
+            "firmware_version": "1.0.0",
+        },
+    )
+
+    status_resp = client.get("/api/robot/status")
+    assert status_resp.status_code == 200
+    s = status_resp.json()
+    assert s["robot"]["online"] is True
+    assert s["robot"]["state"] == "listening"
+    assert s["robot"]["mood"] == "LISTENING"
+    assert s["robot"]["wifi_rssi"] == -48
+    assert s["robot"]["sample_rate"] == 16000
+
+
+def test_chat_persists_context_and_deletes_cleanly(client, monkeypatch) -> None:
+    fake_ai = _FakeOpenAIClient(reply="Nice to meet you, Aswin!")
+    monkeypatch.setattr("app.services.ai_chat.get_openai_client", lambda: fake_ai)
+
+    turn1 = client.post(
+        "/api/chat",
+        json={"session_id": "sess-memory-1", "message": "My name is Aswin."},
+    )
+    assert turn1.status_code == 200
+    assert turn1.json()["response"] == "Nice to meet you, Aswin!"
+
+    turn2 = client.post(
+        "/api/chat",
+        json={"session_id": "sess-memory-1", "message": "What is my name?"},
+    )
+    assert turn2.status_code == 200
+
+    # Second turn must include prior user + assistant context in input messages
+    assert len(fake_ai.captured_histories) == 2
+    second_input = fake_ai.captured_histories[1]
+    assert [m["role"] for m in second_input] == ["user", "assistant", "user"]
+    assert second_input[0]["content"] == "My name is Aswin."
+
+    # Verify list & detail endpoints
+    listing = client.get("/api/conversations?search=Aswin")
+    assert listing.status_code == 200
+    assert listing.json()["count"] == 1
+    assert listing.json()["conversations"][0]["message_count"] == 4
+
+    detail = client.get("/api/conversations/sess-memory-1")
+    assert detail.status_code == 200
+    assert len(detail.json()["messages"]) == 4
+
+    # Delete conversation
+    deleted = client.delete("/api/conversations/sess-memory-1")
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
+
+    missing = client.get("/api/conversations/sess-memory-1")
+    assert missing.status_code == 404
+
+
+def test_robot_ask_returns_raw_pcm_and_bilingual_headers(client, monkeypatch) -> None:
+    fake_ai = _FakeOpenAIClient(
+        transcript="നമസ്കാരം അച്ചു",
+        reply="നമസ്കാരം! ഞാൻ സഹായിക്കാൻ തയ്യാറാണ്.",
+    )
+    monkeypatch.setattr("app.services.speech_to_text.get_openai_client", lambda: fake_ai)
+    monkeypatch.setattr("app.services.ai_chat.get_openai_client", lambda: fake_ai)
+    monkeypatch.setattr("app.services.text_to_speech.get_openai_client", lambda: fake_ai)
+
+    input_wav = build_sine_wav_bytes(sample_rate=16000, channels=1, duration_seconds=0.35)
+    resp = client.post(
+        "/api/robot/ask",
+        headers={"X-Device-Token": "device-secret-token-abcdef"},
+        files={"audio": ("esp32_mic.wav", input_wav, "audio/wav")},
+        data={"session_id": "esp32-sess-01", "device_id": "ultron-esp32-01"},
+    )
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/octet-stream"
+    pcm = resp.content
+    assert int(resp.headers["content-length"]) == len(pcm)
+    assert len(pcm) > 0
+    assert len(pcm) % 2 == 0
+    assert not pcm.startswith(b"RIFF")
+    assert unquote(resp.headers["x-transcript"]) == "നമസ്കാരം അച്ചു"
+    assert unquote(resp.headers["x-answer"]) == "നമസ്കാരം! ഞാൻ സഹായിക്കാൻ തയ്യാറാണ്."
+    assert resp.headers["x-robot-mood"] in {"SPEAKING", "HAPPY"}
+
+    # Confirm turn was saved in SQLite
+    convo = client.get("/api/conversations/esp32-sess-01")
+    assert convo.status_code == 200
+    assert len(convo.json()["messages"]) == 2
+
+
+def test_robot_text_to_speech_returns_raw_pcm(client, monkeypatch) -> None:
+    fake_ai = _FakeOpenAIClient()
+    monkeypatch.setattr("app.services.text_to_speech.get_openai_client", lambda: fake_ai)
+
+    resp = client.post(
+        "/api/robot/text-to-speech",
+        json={"text": "Systems online and ready.", "voice": "nova"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/octet-stream"
+    assert resp.headers["x-sample-rate"] == "16000"
+    assert resp.headers["x-channels"] == "1"
+    assert resp.headers["x-bit-depth"] == "16"
+    assert int(resp.headers["content-length"]) == len(resp.content)
+    assert not resp.content.startswith(b"RIFF")
+
+
+def test_elevenlabs_tts_routes_voice_id_and_requires_api_key(client, monkeypatch) -> None:
+    # Without ELEVENLABS_API_KEY, returns 503 with clear setup message
+    missing = client.post(
+        "/api/robot/text-to-speech",
+        json={"text": "Testing ElevenLabs voice.", "voice": "ufIE5LzEQaxC6o6nZyLw"},
+    )
+    assert missing.status_code == 503
+
+    # With ELEVENLABS_API_KEY, calls ElevenLabs API and converts audio to raw 16kHz mono PCM
+    from app.config import get_settings
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test-key-12345")
+    get_settings.cache_clear()
+
+    wav_bytes = build_sine_wav_bytes(sample_rate=22050, channels=1, duration_seconds=0.25)
+    captured = {}
+
+    class _FakeHttpResponse:
+        status_code = 200
+        content = wav_bytes
+        text = ""
+
+    def _fake_httpx_post(url, **kwargs):
+        captured["url"] = url
+        captured["headers"] = kwargs.get("headers")
+        captured["json"] = kwargs.get("json")
+        return _FakeHttpResponse()
+
+    monkeypatch.setattr("app.services.text_to_speech.httpx.post", _fake_httpx_post)
+    # Stub convert_audio_to_pcm input_format or pass wav via convert_audio_to_pcm
+    monkeypatch.setattr(
+        "app.services.text_to_speech.convert_audio_to_pcm",
+        lambda data, input_format="mp3": b"\x01\x00" * 4000,
+    )
+
+    ok = client.post(
+        "/api/robot/text-to-speech",
+        json={
+            "text": "Hello from ElevenLabs!",
+            "voice": "ufIE5LzEQaxC6o6nZyLw",
+            "model": "eleven_multilingual_v2",
+        },
+    )
+    assert ok.status_code == 200
+    assert captured["url"] == "https://api.elevenlabs.io/v1/text-to-speech/ufIE5LzEQaxC6o6nZyLw"
+    assert captured["headers"]["xi-api-key"] == "el-test-key-12345"
+    assert captured["json"]["model_id"] == "eleven_multilingual_v2"
+    assert ok.headers["x-tts-voice"] == "ufIE5LzEQaxC6o6nZyLw"
+    assert len(ok.content) == 8000
+
+
+def test_elevenlabs_v3_emotion_tags_and_chat_emotion_stripping(client, monkeypatch) -> None:
+    from app.config import get_settings
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test-key-12345")
+    get_settings.cache_clear()
+
+    # Chat emotion prefix [EMOTION:excited] should be parsed into emotion field and stripped from response text
+    fake_ai = _FakeOpenAIClient(reply="[EMOTION:excited] That is awesome news!")
+    monkeypatch.setattr("app.services.ai_chat.get_openai_client", lambda: fake_ai)
+    chat_resp = client.post(
+        "/api/chat",
+        json={"session_id": "emo-sess-1", "message": "I finished my robot!"},
+    )
+    assert chat_resp.status_code == 200
+    assert chat_resp.json()["emotion"] == "excited"
+    assert chat_resp.json()["mood"] == "HAPPY"
+    assert chat_resp.json()["response"] == "That is awesome news!"
+
+    # ElevenLabs v3 should inject expressive emotion tag and return X-TTS-Emotion
+    captured = {}
+
+    class _FakeHttpResponse:
+        status_code = 200
+        content = b"fake-mp3"
+        text = ""
+
+    def _fake_httpx_post(url, **kwargs):
+        captured["json"] = kwargs.get("json")
+        return _FakeHttpResponse()
+
+    monkeypatch.setattr("app.services.text_to_speech.httpx.post", _fake_httpx_post)
+    monkeypatch.setattr(
+        "app.services.text_to_speech.convert_audio_to_pcm",
+        lambda data, input_format="mp3": b"\x02\x00" * 2000,
+    )
+
+    tts_resp = client.post(
+        "/api/robot/text-to-speech",
+        json={
+            "text": "That is awesome news!",
+            "voice": "JBFqnCBsd6RMkjVDRZzb",
+            "model": "eleven_v3",
+            "emotion": "excited",
+        },
+    )
+    assert tts_resp.status_code == 200
+    assert tts_resp.headers["x-tts-emotion"] == "excited"
+    assert captured["json"]["model_id"] == "eleven_v3"
+    assert captured["json"]["text"].startswith("[excited]")
+
+

@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: achu-ai-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: DEVICE_AUTH_TOKEN
+        generateValue: true
+      - key: OPENAI_STT_MODEL
+        value: gpt-4o-mini-transcribe
+      - key: OPENAI_CHAT_MODEL
+        value: gpt-4.1-mini
+      - key: OPENAI_TTS_MODEL
+        value: gpt-4o-mini-tts
+      - key: OPENAI_TTS_VOICE
+        value: alloy
+      - key: DATABASE_URL
+        value: sqlite:///./achu_ai.db
+      - key: CORS_ORIGINS
+        value: https://your-vercel-app.vercel.app
