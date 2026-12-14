@@ -54,11 +54,12 @@ SUPPORTED_STT_MODELS = [
 ]
 
 SUPPORTED_TTS_MODELS = [
+    "eleven_turbo_v2_5",
+    "eleven_flash_v2_5",
     "eleven_v3",
     "eleven_v4",
     "eleven_v4_turbo",
     "eleven_multilingual_v2",
-    "eleven_flash_v2_5",
     "edge-tts",
     "gpt-4o-mini-tts",
     "tts-1",
@@ -91,7 +92,7 @@ class Settings(BaseSettings):
     elevenlabs_api_key: str = Field(default="")
     serper_api_key: str = Field(default="")
     elevenlabs_voice_id: str = Field(default="JBFqnCBsd6RMkjVDRZzb")
-    elevenlabs_model_id: str = Field(default="eleven_v3")
+    elevenlabs_model_id: str = Field(default="eleven_turbo_v2_5")
     device_auth_token: str = Field(default="")
     dashboard_access_token: str = Field(default="")
 

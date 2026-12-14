@@ -20,7 +20,7 @@ services:
       - key: ELEVENLABS_VOICE_ID
         value: JBFqnCBsd6RMkjVDRZzb
       - key: ELEVENLABS_MODEL_ID
-        value: eleven_v3
+        value: eleven_turbo_v2_5
       - key: SERPER_API_KEY
         sync: false
       - key: DEVICE_AUTH_TOKEN

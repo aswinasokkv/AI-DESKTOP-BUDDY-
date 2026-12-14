@@ -49,7 +49,25 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getBootstrap: () => requestJson<BootstrapResponse>("/api/dashboard/bootstrap"),
+  getBootstrap: async (): Promise<BootstrapResponse> => {
+    try {
+      return await requestJson<BootstrapResponse>("/api/dashboard/bootstrap");
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes("404") || err.message.toLowerCase().includes("not found"))
+      ) {
+        const [health, robot_status, analytics, settings] = await Promise.all([
+          requestJson<HealthResponse>("/api/health"),
+          requestJson<RobotStatusResponse>("/api/robot/status"),
+          requestJson<AnalyticsResponse>("/api/analytics"),
+          requestJson<RuntimeSettingsResponse>("/api/settings"),
+        ]);
+        return { health, robot_status, analytics, settings };
+      }
+      throw err;
+    }
+  },
 
   getHealth: () => requestJson<HealthResponse>("/api/health"),
 
