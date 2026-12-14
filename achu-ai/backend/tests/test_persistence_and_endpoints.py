@@ -377,4 +377,56 @@ def test_dashboard_bootstrap_returns_combined_payload_without_secrets(client) ->
     assert "sk-test-super-secret-key-9999" not in str(data)
 
 
+def test_gemini_single_pass_voice_ask_saves_turn_and_returns_pcm(client, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from app.config import get_settings
+
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key-for-tests")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test-key-12345")
+    get_settings.cache_clear()
+
+    gemini_calls = []
+
+    class _FakeModels:
+        def generate_content(self, **kwargs):
+            gemini_calls.append(kwargs["model"])
+            return SimpleNamespace(
+                text="TRANSCRIPT: Hello Ultron\nREPLY: [EMOTION:excited] Hey! Ready when you are!"
+            )
+
+    monkeypatch.setattr(
+        "app.services.ai_chat.get_gemini_client",
+        lambda: SimpleNamespace(models=_FakeModels()),
+    )
+
+    class _FakeHttpResponse:
+        status_code = 200
+        content = b"\x01\x00" * 1600
+        text = ""
+
+    class _FakePool:
+        def post(self, *_args, **_kwargs):
+            return _FakeHttpResponse()
+
+    monkeypatch.setattr("app.services.text_to_speech.get_http_client", lambda: _FakePool())
+
+    input_wav = build_sine_wav_bytes(sample_rate=16000, channels=1, duration_seconds=0.35)
+    resp = client.post(
+        "/api/robot/ask",
+        headers={"X-Device-Token": "device-secret-token-abcdef"},
+        files={"audio": ("esp32_mic.wav", input_wav, "audio/wav")},
+        data={"session_id": "gemini-fast-01", "device_id": "ultron-esp32-01"},
+    )
+
+    assert resp.status_code == 200
+    # Single-pass Gemini must invoke generate_content only ONCE instead of separate STT + Chat calls
+    assert len(gemini_calls) == 1
+    assert unquote(resp.headers["x-transcript"]) == "Hello Ultron"
+    assert unquote(resp.headers["x-answer"]) == "Hey! Ready when you are!"
+    assert resp.headers["x-robot-mood"] == "HAPPY"
+    assert len(resp.content) == 3200
+
+
+
 

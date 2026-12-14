@@ -133,6 +133,30 @@ def _extract_openai_output_text(response: object) -> str:
     return " ".join(parts).strip()
 
 
+_VOICE_SINGLE_PASS_RE = re.compile(
+    r"TRANSCRIPT\s*:\s*(.*?)\s*REPLY\s*:\s*(.+)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+def _build_gemini_config(
+    instructions: str,
+    max_output_tokens: int,
+    tools: object = None,
+) -> genai_types.GenerateContentConfig:
+    kwargs: dict = {
+        "system_instruction": instructions,
+        "max_output_tokens": max_output_tokens,
+        "tools": tools,
+    }
+    thinking_cls = getattr(genai_types, "ThinkingConfig", None)
+    if thinking_cls is not None:
+        try:
+            kwargs["thinking_config"] = thinking_cls(thinking_budget=0)
+        except Exception:
+            pass
+    return genai_types.GenerateContentConfig(**kwargs)
+
+
 def _generate_gemini_with_search(
     user_message: str,
     history: Sequence[Message],
@@ -177,8 +201,8 @@ def _generate_gemini_with_search(
         )
         tools = [genai_types.Tool(function_declarations=[search_decl])]
 
-    config = genai_types.GenerateContentConfig(
-        system_instruction=instructions,
+    config = _build_gemini_config(
+        instructions=instructions,
         max_output_tokens=max(140, min(800, max_answer_words * 3)),
         tools=tools,
     )
@@ -370,6 +394,153 @@ def generate_ai_reply(
     return ChatResult(
         reply_text=reply_text,
         model=used_model,
+        mood=_emotion_to_robot_mood(emotion),
+        emotion=emotion,
+        latency_ms=latency_ms,
+        search_queries=search_queries,
+    )
+
+
+def generate_voice_reply_single_pass(
+    audio_bytes: bytes,
+    history: Sequence[Message],
+    model: str,
+    max_answer_words: int,
+    language: str | None = None,
+) -> Tuple[str, ChatResult] | None:
+    """Decode spoken WAV audio and generate the contextual reply in a single Gemini call."""
+    settings = get_settings()
+    search_enabled = settings.search_configured
+    voice_word_cap = min(max_answer_words, 45)
+    base_instructions = _build_system_instructions(
+        voice_word_cap,
+        search_enabled=search_enabled,
+    )
+    lang_note = f" Spoken language hint: {language.strip()}." if language and language.strip() else ""
+    instructions = (
+        f"{base_instructions} "
+        "You will receive the user's latest spoken question as an audio recording."
+        f"{lang_note} "
+        "Respond using this exact 2-line structure:\n"
+        "TRANSCRIPT: <exact verbatim words spoken in the audio in English or Malayalam>\n"
+        "REPLY: [EMOTION:<tag>] <your concise, friendly spoken answer>"
+    )
+
+    client = get_gemini_client()
+    contents: List[genai_types.Content] = [
+        genai_types.Content(
+            role="model" if msg.role == "assistant" else "user",
+            parts=[genai_types.Part.from_text(text=msg.content)],
+        )
+        for msg in history
+    ]
+    contents.append(
+        genai_types.Content(
+            role="user",
+            parts=[
+                genai_types.Part.from_text(
+                    text="Listen to the attached spoken audio and return TRANSCRIPT and REPLY."
+                ),
+                genai_types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav"),
+            ],
+        )
+    )
+
+    tools = None
+    if search_enabled:
+        search_decl = genai_types.FunctionDeclaration(
+            name="search_google",
+            description=(
+                "Search Google for real-time information, weather, latest news, "
+                "sports scores, prices, or current facts."
+            ),
+            parameters=genai_types.Schema(
+                type=genai_types.Type.OBJECT,
+                properties={
+                    "query": genai_types.Schema(
+                        type=genai_types.Type.STRING,
+                        description="Concise Google search query string.",
+                    )
+                },
+                required=["query"],
+            ),
+        )
+        tools = [genai_types.Tool(function_declarations=[search_decl])]
+
+    config = _build_gemini_config(
+        instructions=instructions,
+        max_output_tokens=max(160, min(600, voice_word_cap * 4 + 80)),
+        tools=tools,
+    )
+
+    started = time.perf_counter()
+    search_queries: List[str] = []
+    raw_output = ""
+    active_model = model
+
+    for _round in range(3):
+        try:
+            response, active_model = generate_gemini_with_fallback(
+                client=client,
+                primary_model=active_model,
+                contents=contents,
+                config=config,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Gemini voice pipeline failed: {redact_secrets(str(exc))}",
+            ) from exc
+
+        function_calls = getattr(response, "function_calls", None) or []
+        if not function_calls:
+            raw_output = (getattr(response, "text", None) or "").strip()
+            break
+
+        if getattr(response, "candidates", None):
+            candidate_content = getattr(response.candidates[0], "content", None)
+            if candidate_content is not None:
+                contents.append(candidate_content)
+
+        response_parts: List[genai_types.Part] = []
+        for fc in function_calls:
+            fn_name = getattr(fc, "name", "")
+            fn_args = dict(getattr(fc, "args", None) or {})
+            if fn_name == "search_google":
+                query_val = str(fn_args.get("query") or "")
+                if query_val:
+                    search_queries.append(query_val)
+                    search_result = search_google(query_val)
+                    response_parts.append(
+                        genai_types.Part.from_function_response(
+                            name="search_google",
+                            response=search_result,
+                        )
+                    )
+
+        if response_parts:
+            contents.append(genai_types.Content(role="user", parts=response_parts))
+        else:
+            raw_output = (getattr(response, "text", None) or "").strip()
+            break
+
+    match = _VOICE_SINGLE_PASS_RE.search(raw_output)
+    if not match:
+        return None
+
+    transcript = " ".join(match.group(1).split()).strip().strip('"').strip("'")
+    raw_reply = match.group(2).strip()
+    if not transcript or not raw_reply:
+        return None
+
+    latency_ms = int((time.perf_counter() - started) * 1000)
+    emotion, reply_text = _extract_emotion_and_clean_reply(raw_reply, transcript)
+    if not reply_text:
+        return None
+
+    return transcript, ChatResult(
+        reply_text=reply_text,
+        model=active_model,
         mood=_emotion_to_robot_mood(emotion),
         emotion=emotion,
         latency_ms=latency_ms,

@@ -22,6 +22,7 @@ from app.services.runtime_config import get_openai_client
 
 _MALAYALAM_RE = re.compile(r"[\u0D00-\u0D7F]")
 _AUDIO_TAG_RE = re.compile(r"\[[a-zA-Z\s_-]{2,28}\]")
+_PCM_BLOCKED_KEYS: set[str] = set()
 
 _OPENAI_VOICES = {
     "alloy",
@@ -218,11 +219,21 @@ def _synthesize_elevenlabs_audio(
     }
 
     # Prefer direct 16kHz mono s16le PCM to skip FFmpeg transcoding overhead; fall back to MP3 if restricted
-    for out_fmt in ("pcm_16000", "mp3_44100_128"):
+    api_key = settings.elevenlabs_api_key.strip()
+    key_fingerprint = api_key[:12]
+    formats = (
+        ("mp3_44100_128",)
+        if key_fingerprint in _PCM_BLOCKED_KEYS
+        else ("pcm_16000", "mp3_44100_128")
+    )
+    for out_fmt in formats:
+        params: dict = {"output_format": out_fmt}
+        if not is_v3_or_v4:
+            params["optimize_streaming_latency"] = 3
         try:
             resp = http_client.post(
                 url,
-                params={"output_format": out_fmt},
+                params=params,
                 headers=headers,
                 json=body,
                 timeout=settings.openai_timeout_seconds,
@@ -237,6 +248,7 @@ def _synthesize_elevenlabs_audio(
             return resp.content, out_fmt
 
         if out_fmt == "pcm_16000" and resp.status_code in (400, 402, 403):
+            _PCM_BLOCKED_KEYS.add(key_fingerprint)
             continue
 
         if resp.status_code >= 400:

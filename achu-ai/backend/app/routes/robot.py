@@ -25,7 +25,7 @@ from app.routes.conversations import get_analytics
 from app.routes.health import get_uptime_seconds, health_check
 from app.routes.settings import get_runtime_settings
 from app.security.authentication import apply_rate_limit, require_dashboard_auth, require_device_auth
-from app.services.ai_chat import generate_ai_reply
+from app.services.ai_chat import generate_ai_reply, generate_voice_reply_single_pass
 from app.services.audio_converter import validate_wav_audio
 from app.services.conversation_store import (
     get_recent_history,
@@ -131,37 +131,52 @@ def _execute_voice_pipeline(
     language: Optional[str] = None,
     voice_override: Optional[str] = None,
 ) -> VoicePipelineResult:
-    """Run WAV validation, STT, LLM Responses API, TTS, FFmpeg PCM conversion, and DB save."""
+    """Run WAV validation, STT+LLM (single-pass on Gemini), TTS, PCM conversion, and DB save."""
     validate_wav_audio(audio_bytes)
     runtime_cfg = get_effective_config(db)
-
-    if source == "voice":
-        upsert_device_status(db, device_id=device_id, state="thinking", mood="THINKING")
 
     pipeline_start = time.perf_counter()
 
     try:
-        stt_res = transcribe_wav_audio(
-            audio_bytes=audio_bytes,
-            model=runtime_cfg.stt_model,
-            filename=filename,
-            language=language,
-            provider=runtime_cfg.provider,
-        )
-
         history = get_recent_history(
             db,
             session_id=session_id,
             memory_window=runtime_cfg.memory_window,
         )
 
-        chat_res = generate_ai_reply(
-            user_message=stt_res.text,
-            history=history,
-            model=runtime_cfg.chat_model,
-            max_answer_words=runtime_cfg.max_answer_words,
-            provider=runtime_cfg.provider,
-        )
+        transcript_text: Optional[str] = None
+        stt_ms = 0
+        chat_res = None
+
+        # Fast path: single multimodal Gemini call for STT + contextual response together
+        if runtime_cfg.provider == "gemini" and runtime_cfg.stt_model.startswith("gemini-"):
+            single = generate_voice_reply_single_pass(
+                audio_bytes=audio_bytes,
+                history=history,
+                model=runtime_cfg.chat_model,
+                max_answer_words=runtime_cfg.max_answer_words,
+                language=language,
+            )
+            if single is not None:
+                transcript_text, chat_res = single
+
+        if chat_res is None or not transcript_text:
+            stt_res = transcribe_wav_audio(
+                audio_bytes=audio_bytes,
+                model=runtime_cfg.stt_model,
+                filename=filename,
+                language=language,
+                provider=runtime_cfg.provider,
+            )
+            transcript_text = stt_res.text
+            stt_ms = stt_res.latency_ms
+            chat_res = generate_ai_reply(
+                user_message=transcript_text,
+                history=history,
+                model=runtime_cfg.chat_model,
+                max_answer_words=min(runtime_cfg.max_answer_words, 50),
+                provider=runtime_cfg.provider,
+            )
 
         selected_voice = (voice_override or runtime_cfg.tts_voice).strip()
         tts_res = synthesize_speech_pcm(
@@ -190,12 +205,12 @@ def _execute_voice_pipeline(
         db=db,
         session_id=session_id,
         device_id=device_id,
-        user_text=stt_res.text,
+        user_text=transcript_text,
         assistant_text=chat_res.reply_text,
         source=source,
         mood=chat_res.mood,
         processing_ms=total_ms,
-        stt_ms=stt_res.latency_ms,
+        stt_ms=stt_ms,
         llm_ms=chat_res.latency_ms,
         tts_ms=tts_res.latency_ms,
         language=language,
@@ -216,13 +231,13 @@ def _execute_voice_pipeline(
     return VoicePipelineResult(
         session_id=session_id,
         device_id=device_id,
-        transcript=stt_res.text,
+        transcript=transcript_text,
         answer=chat_res.reply_text,
         mood=chat_res.mood,
         emotion=chat_res.emotion,
         pcm_bytes=tts_res.pcm_bytes,
         processing_ms=total_ms,
-        stt_ms=stt_res.latency_ms,
+        stt_ms=stt_ms,
         llm_ms=chat_res.latency_ms,
         tts_ms=tts_res.latency_ms,
         search_queries=chat_res.search_queries,

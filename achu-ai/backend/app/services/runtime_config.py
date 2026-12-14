@@ -17,7 +17,11 @@ from app.database.models import AppSetting
 GEMINI_FALLBACK_MODELS: List[str] = [
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite",
 ]
+
+_OPENAI_CLIENT_CACHE: Dict[str, OpenAI] = {}
+_GEMINI_CLIENT_CACHE: Dict[str, genai.Client] = {}
 
 
 @dataclass(frozen=True)
@@ -93,29 +97,41 @@ def get_effective_config(db: Session) -> EffectiveRuntimeConfig:
 
 
 def get_openai_client() -> OpenAI:
-    """Create a configured OpenAI SDK client or raise 503 if API key is missing."""
+    """Create or reuse a cached OpenAI SDK client or raise 503 if API key is missing."""
     settings = get_settings()
     if not settings.openai_configured:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="OPENAI_API_KEY is not configured on the backend server.",
         )
-    return OpenAI(
-        api_key=settings.openai_api_key.strip(),
+    key = settings.openai_api_key.strip()
+    cached = _OPENAI_CLIENT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    client = OpenAI(
+        api_key=key,
         timeout=settings.openai_timeout_seconds,
         max_retries=1,
     )
+    _OPENAI_CLIENT_CACHE[key] = client
+    return client
 
 
 def get_gemini_client() -> genai.Client:
-    """Create a configured Google GenAI SDK client or raise 503 if API key is missing."""
+    """Create or reuse a cached Google GenAI SDK client or raise 503 if API key is missing."""
     settings = get_settings()
     if not settings.gemini_configured:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="GEMINI_API_KEY is not configured on the backend server.",
         )
-    return genai.Client(api_key=settings.gemini_api_key.strip())
+    key = settings.gemini_api_key.strip()
+    cached = _GEMINI_CLIENT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    client = genai.Client(api_key=key)
+    _GEMINI_CLIENT_CACHE[key] = client
+    return client
 
 
 def _is_transient_gemini_error(exc: Exception) -> bool:
@@ -147,10 +163,18 @@ def generate_gemini_with_fallback(
                 return resp, model_name
             except Exception as exc:
                 last_exc = exc
-                if not _is_transient_gemini_error(exc):
+                if config is not None and "thinking" in str(exc).lower():
+                    try:
+                        stripped_cfg = config.model_copy(update={"thinking_config": None})
+                        kwargs["config"] = stripped_cfg
+                        resp = client.models.generate_content(**kwargs)
+                        return resp, model_name
+                    except Exception as inner_exc:
+                        last_exc = inner_exc
+                if not _is_transient_gemini_error(last_exc):
                     raise
                 if attempt + 1 < attempts:
-                    time.sleep(0.6)
+                    time.sleep(0.15)
 
     assert last_exc is not None
     raise last_exc

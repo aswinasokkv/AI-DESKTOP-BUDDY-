@@ -91,8 +91,8 @@
 #define MAX_PCM_BYTES         (SAMPLE_RATE * 2 * MAX_RECORD_SECONDS) // 128,000 bytes
 #define HEARTBEAT_MS          25000UL
 #define SLEEP_TIMEOUT_MS      180000UL
-#define MIN_RECORD_MS         700UL
-#define SILENCE_STOP_MS       850UL
+#define MIN_RECORD_MS         450UL
+#define SILENCE_STOP_MS       520UL
 #define SPEECH_PEAK_THRESHOLD 900
 
 static const i2s_port_t I2S_PORT = I2S_NUM_0;
@@ -364,9 +364,9 @@ size_t recordWavFromMic() {
   int32_t raw32[chunkSamples];
   size_t pcmBytesWritten = 0;
 
-  // Discard initial 80ms of I2S settling noise
+  // Discard initial 48ms of I2S settling noise
   size_t bytesRead = 0;
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < 3; i++) {
     i2s_read(I2S_PORT, raw32, sizeof(raw32), &bytesRead, portMAX_DELAY);
   }
 
@@ -444,6 +444,7 @@ bool ensureBackendTls(String &host) {
   sharedTlsClient.stop();
   sharedTlsClient.setInsecure(); // Replace with root CA cert in production for strict TLS pinning
   sharedTlsClient.setTimeout(35000);
+  sharedTlsClient.setNoDelay(true);
   return sharedTlsClient.connect(host.c_str(), port);
 }
 
@@ -502,7 +503,7 @@ void reportRobotState(const char *stateName, const char *moodName = nullptr) {
 
   long contentLen = -1;
   unsigned long start = millis();
-  while (sharedTlsClient.connected() && millis() - start < 4000) {
+  while (sharedTlsClient.connected() && millis() - start < 1200) {
     String line = sharedTlsClient.readStringUntil('\n');
     line.trim();
     if (line.length() == 0) break;
@@ -511,7 +512,7 @@ void reportRobotState(const char *stateName, const char *moodName = nullptr) {
     if (lower.startsWith("content-length:")) contentLen = line.substring(15).toInt();
   }
   unsigned long drainStart = millis();
-  while (contentLen > 0 && millis() - drainStart < 1000) {
+  while (contentLen > 0 && millis() - drainStart < 400) {
     if (sharedTlsClient.available()) {
       sharedTlsClient.read();
       contentLen--;
@@ -558,9 +559,10 @@ void sendAudioAndPlayPcmResponse(size_t totalWavBytes) {
   sharedTlsClient.print(head);
   size_t sent = 0;
   while (sent < totalWavBytes) {
-    size_t chunk = min((size_t)4096, totalWavBytes - sent);
+    size_t chunk = min((size_t)8192, totalWavBytes - sent);
     sharedTlsClient.write(wavBuffer + sent, chunk);
     sent += chunk;
+    yield();
   }
   sharedTlsClient.print(tail);
 
@@ -612,6 +614,7 @@ void sendAudioAndPlayPcmResponse(size_t totalWavBytes) {
   uint8_t pcmChunk[2048];
   long bytesRemaining = contentLength;
   unsigned long lastDataMs = millis();
+  unsigned long lastOledMs = 0;
 
   while (sharedTlsClient.connected() || sharedTlsClient.available() > 0) {
     if (bytesRemaining == 0) break;
@@ -629,7 +632,10 @@ void sendAudioAndPlayPcmResponse(size_t totalWavBytes) {
         if (bytesRemaining > 0) bytesRemaining -= readLen;
         lastDataMs = millis();
       }
-      updateOledAnimation();
+      if (millis() - lastOledMs >= 90) {
+        lastOledMs = millis();
+        updateOledAnimation();
+      }
     } else {
       if (millis() - lastDataMs > 4000) break;
       delay(1);
@@ -638,8 +644,8 @@ void sendAudioAndPlayPcmResponse(size_t totalWavBytes) {
 
   uint8_t silence[512] = {0};
   size_t written = 0;
-  i2s_write(I2S_PORT, silence, sizeof(silence), &written, pdMS_TO_TICKS(100));
-  delay(60);
+  i2s_write(I2S_PORT, silence, sizeof(silence), &written, pdMS_TO_TICKS(60));
+  delay(20);
   uninstallI2S();
   if (bytesRemaining > 0) {
     sharedTlsClient.stop();
@@ -673,6 +679,7 @@ void setup() {
   pinMode(TOUCH_PIN, INPUT);
 
   Wire.begin(OLED_SDA, OLED_SCL);
+  Wire.setClock(400000);
   if (!display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR)) {
     Serial.println("[OLED] SSD1306 allocation failed");
   } else {
