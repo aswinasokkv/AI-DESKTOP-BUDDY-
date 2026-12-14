@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Clock, Database, MessageSquare, Search, Trash2, User } from "lucide-react";
+import { Bot, Clock, MessageSquare, Search, Trash2, User } from "lucide-react";
 import { AnimatedText } from "../components/AnimatedText";
-import { HudIconBadge } from "../components/HudIconBadge";
 import { useSectionMotion } from "../hooks/useSectionMotion";
 import { api } from "../services/api";
 import type { ConversationDetail, ConversationSummary } from "../types";
@@ -73,32 +72,28 @@ export function HistoryPage({ onOpenInChat, onActivityChanged }: HistoryPageProp
   };
 
   return (
-    <div ref={pageRef} className="space-y-5">
+    <div ref={pageRef} className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <HudIconBadge icon={Database} tone="blue" />
-          <div>
-            <p className="hud-kicker">Persistent SQLite Archive</p>
-            <AnimatedText
-              text="MEMORY LOGS"
-              as="h2"
-              mode="chars"
-              className="mt-0.5 text-xl font-bold tracking-wider text-white sm:text-2xl"
-            />
-            <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
-              Search, inspect, resume, or purge robot voice and dashboard sessions.
-            </p>
-          </div>
+        <div>
+          <AnimatedText
+            text="Conversation Archive"
+            as="h2"
+            mode="words"
+            className="font-display text-xl font-semibold text-white"
+          />
+          <p className="text-xs text-zinc-400 sm:text-sm">
+            Search, inspect, resume, or remove stored robot and dashboard sessions.
+          </p>
         </div>
 
         <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-zinc-400" />
+          <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-zinc-400" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter logs by keyword..."
-            className="input-field pl-9"
+            placeholder="Search archive..."
+            className="input-field rounded-full pl-10 text-xs"
           />
         </div>
       </div>
@@ -106,30 +101,30 @@ export function HistoryPage({ onOpenInChat, onActivityChanged }: HistoryPageProp
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
+          className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200 sm:text-sm"
         >
           {error}
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
         {/* Session Threads */}
-        <div className="hud-card glass-panel max-h-72 space-y-2.5 overflow-y-auto p-4 lg:col-span-2 lg:max-h-[600px]">
-          <div className="mb-1 flex items-center justify-between">
-            <span className="hud-kicker">Saved Threads</span>
-            <span className="font-mono text-[11px] text-zinc-400">{sessions.length}</span>
+        <div className="hud-card glass-panel max-h-72 space-y-2.5 overflow-y-auto p-4 lg:col-span-2 lg:max-h-[580px]">
+          <div className="mb-1 flex items-center justify-between text-xs text-zinc-400">
+            <span>Sessions</span>
+            <span className="font-mono">{sessions.length}</span>
           </div>
 
           {loading ? (
             <div className="space-y-2.5">
               {[0, 1, 2].map((i) => (
-                <div key={i} className="h-20 animate-pulse rounded-xl bg-[#14192A]" />
+                <div key={i} className="h-20 animate-pulse rounded-2xl bg-white/[0.04]" />
               ))}
             </div>
           ) : sessions.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-zinc-400">
-              <MessageSquare className="mx-auto mb-2 h-6 w-6 text-zinc-500" />
-              No persistent memory threads yet.
+            <div className="rounded-2xl border border-dashed border-white/[0.08] p-6 text-center text-xs text-zinc-400">
+              <MessageSquare className="mx-auto mb-2 h-5 w-5 text-zinc-500" />
+              No saved sessions found.
             </div>
           ) : (
             sessions.map((s) => {
@@ -137,10 +132,10 @@ export function HistoryPage({ onOpenInChat, onActivityChanged }: HistoryPageProp
               return (
                 <div
                   key={s.session_id}
-                  className={`rounded-xl border p-3 transition-all duration-200 ${
+                  className={`rounded-2xl border p-3.5 transition-all duration-200 ${
                     active
-                      ? "border-violet-400/45 bg-gradient-to-r from-blue-600/20 to-violet-600/20 shadow-[0_0_20px_-6px_rgba(139,92,246,0.5)]"
-                      : "border-white/[0.08] bg-[#121625]/85 hover:border-white/20"
+                      ? "nav-pill-active border-purple-300/30"
+                      : "border-white/[0.06] bg-white/[0.02] hover:border-white/[0.12]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -158,9 +153,9 @@ export function HistoryPage({ onOpenInChat, onActivityChanged }: HistoryPageProp
                       type="button"
                       aria-label={`Delete ${s.session_id}`}
                       onClick={() => void handleDelete(s.session_id)}
-                      className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-rose-500/20 hover:text-rose-300"
+                      className="rounded-full p-1.5 text-zinc-400 transition hover:bg-rose-500/20 hover:text-rose-300"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                   <div className="mt-2 flex items-center justify-between font-mono text-[11px] text-zinc-500">
@@ -176,23 +171,23 @@ export function HistoryPage({ onOpenInChat, onActivityChanged }: HistoryPageProp
         </div>
 
         {/* Thread Inspector */}
-        <div className="hud-card glass-panel flex min-h-[360px] flex-col p-4 sm:p-5 lg:col-span-3 lg:min-h-[460px]">
+        <div className="hud-card glass-panel afterglow-card flex min-h-[360px] flex-col p-5 lg:col-span-3 lg:min-h-[460px]">
           {loadingDetail ? (
             <div className="space-y-3">
-              <div className="h-12 w-1/2 animate-pulse rounded-xl bg-[#14192A]" />
-              <div className="h-24 animate-pulse rounded-xl bg-[#14192A]" />
+              <div className="h-12 w-1/2 animate-pulse rounded-2xl bg-white/[0.04]" />
+              <div className="h-24 animate-pulse rounded-2xl bg-white/[0.04]" />
             </div>
           ) : !detail ? (
             <div className="flex flex-1 flex-col items-center justify-center p-4 text-center">
-              <Clock className="mb-2 h-8 w-8 text-violet-300/70" />
-              <p className="text-sm font-medium text-zinc-200">Select a memory thread</p>
-              <p className="mt-1 max-w-sm text-xs text-zinc-500">
-                Inspect saved questions, AI replies, timestamps, and processing latency, or resume in Neural Chat.
+              <Clock className="mb-2.5 h-7 w-7 text-[#C4A7E7]/75" />
+              <p className="text-sm font-medium text-white">Select a conversation</p>
+              <p className="mt-1 max-w-sm text-xs text-zinc-400">
+                Inspect saved questions, AI responses, timestamps, and per-turn processing latency.
               </p>
             </div>
           ) : (
             <>
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
                 <div className="min-w-0">
                   <h3 className="truncate text-base font-medium text-white">{detail.title}</h3>
                   <p className="truncate font-mono text-xs text-zinc-400">
@@ -202,9 +197,9 @@ export function HistoryPage({ onOpenInChat, onActivityChanged }: HistoryPageProp
                 <button
                   type="button"
                   onClick={() => onOpenInChat(detail.session_id)}
-                  className="btn-primary text-xs"
+                  className="btn-primary py-1.5 text-xs"
                 >
-                  Resume in Neural Chat
+                  Open in Chat
                 </button>
               </div>
 
@@ -212,20 +207,20 @@ export function HistoryPage({ onOpenInChat, onActivityChanged }: HistoryPageProp
                 {detail.messages.map((m) => (
                   <div
                     key={m.id}
-                    className={`rounded-xl border p-3.5 ${
+                    className={`rounded-2xl border p-3.5 ${
                       m.role === "user"
-                        ? "border-blue-400/30 bg-blue-600/15"
-                        : "border-white/[0.08] bg-[#121625]/90"
+                        ? "border-purple-300/25 bg-[#DFC5FE]/10"
+                        : "border-white/[0.07] bg-white/[0.03]"
                     }`}
                   >
                     <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-zinc-400">
                       <span className="inline-flex items-center gap-1.5 font-medium text-zinc-200">
                         {m.role === "user" ? (
-                          <User className="h-3.5 w-3.5 text-blue-400" />
+                          <User className="h-3.5 w-3.5 text-zinc-300" />
                         ) : (
-                          <Bot className="h-3.5 w-3.5 text-violet-400" />
+                          <Bot className="h-3.5 w-3.5 text-[#DFC5FE]" />
                         )}
-                        <span>{m.role === "user" ? "Operator" : "ULTRON"}</span>
+                        <span>{m.role === "user" ? "User" : "Ultron AI"}</span>
                       </span>
                       <span className="font-mono text-[11px]">
                         {m.created_at ? new Date(m.created_at).toLocaleTimeString() : ""}

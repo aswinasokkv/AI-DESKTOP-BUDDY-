@@ -1,21 +1,17 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import {
-  Activity,
+  ArrowUpRight,
   AudioWaveform,
-  Compass,
   Cpu,
   Database,
-  Gauge,
-  Radar,
+  Globe,
   RefreshCw,
-  Server,
-  SlidersHorizontal,
   Sparkles,
   Wifi,
 } from "lucide-react";
 import {
-  Bar,
-  BarChart,
+  Area,
+  AreaChart,
   CartesianGrid,
   ResponsiveContainer,
   Tooltip,
@@ -23,7 +19,6 @@ import {
   YAxis,
 } from "recharts";
 import { AnimatedText } from "../components/AnimatedText";
-import { HudIconBadge } from "../components/HudIconBadge";
 import { RobotOledPreview } from "../components/RobotOledPreview";
 import { useSectionMotion } from "../hooks/useSectionMotion";
 import type {
@@ -43,88 +38,14 @@ interface OverviewPageProps {
   onNavigate?: (section: DashboardSection) => void;
 }
 
-function getGreeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return "Good Morning, Commander";
-  if (hour < 17) return "Good Afternoon, Commander";
-  return "Good Evening, Commander";
-}
-
-function formatClock(): { time: string; date: string; day: string } {
-  const now = new Date();
-  return {
-    time: now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-    date: now.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }),
-    day: now.toLocaleDateString([], { weekday: "long" }),
-  };
-}
-
 function formatUptime(seconds: number | undefined): string {
-  if (!seconds && seconds !== 0) return "Unavailable";
+  if (!seconds && seconds !== 0) return "Offline";
   const hrs = Math.floor(seconds / 3600);
   const mins = Math.floor((seconds % 3600) / 60);
   const secs = seconds % 60;
   if (hrs > 0) return `${hrs}h ${mins}m`;
   if (mins > 0) return `${mins}m ${secs}s`;
   return `${secs}s`;
-}
-
-function RingGauge({
-  percent,
-  label,
-  sublabel,
-  gradientId,
-  fromColor,
-  toColor,
-}: {
-  percent: number;
-  label: string;
-  sublabel: string;
-  gradientId: string;
-  fromColor: string;
-  toColor: string;
-}) {
-  const clamped = Math.max(0, Math.min(100, percent));
-  const radius = 38;
-  const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference - (clamped / 100) * circumference;
-
-  return (
-    <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
-      <svg className="h-24 w-24 -rotate-90" viewBox="0 0 96 96">
-        <defs>
-          <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor={fromColor} />
-            <stop offset="100%" stopColor={toColor} />
-          </linearGradient>
-        </defs>
-        <circle
-          cx="48"
-          cy="48"
-          r={radius}
-          fill="none"
-          stroke="rgba(255,255,255,0.08)"
-          strokeWidth="8"
-        />
-        <circle
-          cx="48"
-          cy="48"
-          r={radius}
-          fill="none"
-          stroke={`url(#${gradientId})`}
-          strokeWidth="8"
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={strokeDashoffset}
-          className="transition-all duration-700 ease-achu"
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        <span className="text-base font-semibold text-white">{label}</span>
-        <span className="text-[10px] text-zinc-400">{sublabel}</span>
-      </div>
-    </div>
-  );
 }
 
 export function OverviewPage({
@@ -139,9 +60,11 @@ export function OverviewPage({
   const pageRef = useRef<HTMLDivElement | null>(null);
   useSectionMotion(pageRef, [loading]);
 
+  const [watchlistFilter, setWatchlistFilter] = useState<"all" | "active" | "offline">("all");
+  const [chartSeries, setChartSeries] = useState<"both" | "voice" | "text">("both");
+
   const robot = robotStatus?.robot;
   const metrics = robotStatus?.metrics;
-  const clock = formatClock();
 
   const readyChecks = [
     Boolean(health?.database_ok),
@@ -153,380 +76,457 @@ export function OverviewPage({
     (readyChecks.filter(Boolean).length / readyChecks.length) * 100,
   );
 
-  const latencyPct =
-    metrics?.avg_processing_ms !== null && metrics?.avg_processing_ms !== undefined
-      ? Math.max(12, Math.min(100, Math.round(100 - metrics.avg_processing_ms / 45)))
-      : health?.status === "ok"
+  const wifiPct =
+    robot?.wifi_rssi !== null && robot?.wifi_rssi !== undefined
+      ? Math.max(8, Math.min(100, Math.round(((robot.wifi_rssi + 100) / 60) * 100)))
+      : robot?.online
       ? 92
       : 0;
 
-  const wifiPct =
-    robot?.wifi_rssi !== null && robot?.wifi_rssi !== undefined
-      ? Math.max(5, Math.min(100, Math.round(((robot.wifi_rssi + 100) / 60) * 100)))
-      : robot?.online
-      ? 85
-      : 0;
-
-  const audioPipelinePct = health?.ffmpeg_available ? 100 : 0;
+  const subsystemRows = [
+    {
+      code: "AI",
+      name: health?.models.chat || "gemini-3.5-flash-lite",
+      subtitle: "Conversation LLM",
+      metric: metrics?.avg_processing_ms ? `${metrics.avg_processing_ms} ms` : "Ready",
+      delta: health?.ai_configured ? "Active" : "No Key",
+      online: Boolean(health?.ai_configured),
+    },
+    {
+      code: "GS",
+      name: "Google Search",
+      subtitle: "Live Web Grounding",
+      metric: health?.google_search_enabled ? "Enabled" : "Off",
+      delta: health?.google_search_enabled ? "+Real-time" : "Disabled",
+      online: Boolean(health?.google_search_enabled),
+    },
+    {
+      code: "TT",
+      name: health?.models.tts || "eleven_turbo_v2_5",
+      subtitle: "16 kHz Mono PCM",
+      metric: health?.ffmpeg_available ? "FFmpeg OK" : "Missing",
+      delta: health?.ffmpeg_available ? "+s16le" : "Error",
+      online: Boolean(health?.ffmpeg_available),
+    },
+    {
+      code: "C3",
+      name: robot?.device_id || "ultron-esp32-01",
+      subtitle: "ESP32-C3 Robot",
+      metric: (robot?.state || "offline").toUpperCase(),
+      delta: robot?.online ? "+Linked" : "Standby",
+      online: Boolean(robot?.online),
+    },
+  ].filter((row) => {
+    if (watchlistFilter === "active") return row.online;
+    if (watchlistFilter === "offline") return !row.online;
+    return true;
+  });
 
   if (loading && !robotStatus) {
     return (
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-        <div className="glass-panel h-44 animate-pulse md:col-span-2" />
-        <div className="glass-panel h-44 animate-pulse" />
-        <div className="glass-panel h-52 animate-pulse" />
-        <div className="glass-panel h-52 animate-pulse" />
-        <div className="glass-panel h-52 animate-pulse" />
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="glass-panel h-72 animate-pulse lg:col-span-4" />
+          <div className="glass-panel h-72 animate-pulse lg:col-span-4" />
+          <div className="glass-panel h-72 animate-pulse lg:col-span-4" />
+        </div>
+        <div className="glass-panel h-60 animate-pulse" />
       </div>
     );
   }
 
   return (
-    <div ref={pageRef} className="space-y-5">
+    <div ref={pageRef} className="space-y-4">
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
+          className="rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
         >
           {error}
         </div>
       )}
 
       {health && !health.ai_configured && (
-        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-          No AI provider API key is configured on the backend server yet. Set GEMINI_API_KEY (or OPENAI_API_KEY) in your backend environment variables and redeploy.
+        <div className="rounded-2xl border border-amber-400/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 sm:text-sm">
+          AI provider key is not configured on backend server environment variables yet.
         </div>
       )}
 
-      {/* Row 1: HUD Hero Telemetry + Cloud Node Card */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <div className="hud-card glass-panel relative overflow-hidden p-5 lg:col-span-2">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <HudIconBadge icon={Compass} tone="violet" />
-              <div>
-                <p className="hud-kicker">{getGreeting()}</p>
-                <AnimatedText
-                  text="ULTRON COMMAND"
-                  as="h2"
-                  mode="chars"
-                  className="mt-1 text-2xl font-bold tracking-wider text-white sm:text-3xl"
-                />
-                <p className="mt-1.5 max-w-md text-xs leading-relaxed text-zinc-400">
-                  {robot?.online
-                    ? `Active telemetry lock on ${robot.device_id}. Voice & OLED reticle synced in real time.`
-                    : "Neural voice grid standing by. Tap your ESP32-C3 sensor or launch Neural Chat."}
-                </p>
-              </div>
-            </div>
+      {/* AURA MOBILE QUICK ACTIVITY CARDS (Side-by-side 2-col preview on small screens, cleanly styled) */}
+      <div className="grid grid-cols-2 gap-3 sm:hidden">
+        <div className="hud-card glass-panel afterglow-card flex flex-col justify-between p-4">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-white">Latency</span>
+            <span className="text-[10px] text-zinc-400">
+              {health?.status === "ok" ? "online" : "offline"}
+            </span>
+          </div>
+          <svg viewBox="0 0 120 36" className="my-2 h-8 w-full overflow-visible">
+            <path
+              d="M0 28 C 22 28, 30 12, 48 22 C 62 30, 74 6, 92 20 C 102 27, 110 24, 120 24"
+              fill="none"
+              stroke="#C4A7E7"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
+          <p className="font-display text-2xl font-semibold text-white">
+            {metrics?.avg_processing_ms ?? 0}{" "}
+            <span className="text-xs font-normal text-zinc-400">ms</span>
+          </p>
+        </div>
 
-            <div className="flex items-center gap-2">
-              <span className="rounded-full border border-white/10 bg-[#14192A] px-3 py-1 font-mono text-xs text-zinc-200">
-                {clock.time}
-              </span>
+        <div className="hud-card glass-panel afterglow-card flex flex-col justify-between p-4">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-white">Queries</span>
+            <span className="text-[10px] text-zinc-400">Total</span>
+          </div>
+          <svg viewBox="0 0 120 36" className="my-2 h-8 w-full overflow-visible">
+            <defs>
+              <linearGradient id="mobileAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#C4A7E7" stopOpacity="0.45" />
+                <stop offset="100%" stopColor="#C4A7E7" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M0 32 Q 55 8, 120 14 L 120 36 L 0 36 Z"
+              fill="url(#mobileAreaGrad)"
+            />
+            <path
+              d="M0 32 Q 55 8, 120 14"
+              fill="none"
+              stroke="#DFC5FE"
+              strokeWidth="2"
+            />
+          </svg>
+          <p className="font-display text-2xl font-semibold text-white">
+            {metrics?.total_questions ?? 0}{" "}
+            <span className="text-xs font-normal text-zinc-400">Turns</span>
+          </p>
+        </div>
+      </div>
+
+      {/* HELIOS 3-COLUMN TOP BENTO ROW */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* Column 1: Hero Total Metric Card + Afterglow CTA Card */}
+        <div className="flex flex-col gap-4 lg:col-span-4">
+          {/* Card 1A: Total Interactions / Latency */}
+          <div className="hud-card glass-panel afterglow-card flex flex-col justify-between p-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium text-zinc-200">Total Interactions</span>
               <button
                 type="button"
                 onClick={onRefresh}
-                aria-label="Refresh telemetry"
-                className="btn-secondary px-2.5 py-1.5 text-xs"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-3 py-1 font-mono text-[11px] text-zinc-300 transition hover:border-purple-300/35 hover:text-white"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
+                <RefreshCw className="h-3 w-3" />
                 <span>Sync</span>
+              </button>
+            </div>
+
+            <div className="mt-5 flex items-baseline gap-3">
+              <AnimatedText
+                text={`${metrics?.total_questions ?? 0}`}
+                as="h2"
+                mode="chars"
+                className="font-display text-4xl font-bold tracking-tight text-white"
+              />
+              <span className="font-mono text-xs text-[#DFC5FE]">
+                {metrics?.total_conversations ?? 0} sessions
+              </span>
+            </div>
+
+            <p className="mt-2 font-mono text-[11px] text-zinc-400">
+              Avg latency:{" "}
+              {metrics?.avg_processing_ms ? `${metrics.avg_processing_ms} ms` : "Awaiting turn"}
+            </p>
+          </div>
+
+          {/* Card 1B: "Decisions Powered by Voice" (Helios Bottom-Left Afterglow Card + OLED) */}
+          <div className="hud-card glass-panel afterglow-card flex flex-1 flex-col items-center justify-between p-5 text-center">
+            <div className="space-y-1">
+              <h3 className="font-display text-base font-semibold text-white">
+                Voice Driven by Cloud AI
+              </h3>
+              <p className="mx-auto max-w-xs text-xs leading-relaxed text-zinc-400">
+                Real-time speech recognition, live search, and 16 kHz expressive PCM feedback.
+              </p>
+            </div>
+
+            <div className="my-3">
+              <RobotOledPreview
+                mood={robot?.mood || "IDLE"}
+                state={robot?.state || "offline"}
+                online={robot?.online ?? false}
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate?.("voicelab")}
+              className="rounded-full border border-purple-200/20 bg-[#DFC5FE]/85 px-5 py-2 text-xs font-semibold text-[#0B0A10] shadow-[0_8px_28px_-4px_rgba(223,197,254,0.55)] transition hover:bg-[#DFC5FE]"
+            >
+              Launch Voice Lab
+            </button>
+          </div>
+        </div>
+
+        {/* Column 2: Subsystems List ("Watchlist" Helios Exact Layout) */}
+        <div className="hud-card glass-panel flex flex-col justify-between p-5 lg:col-span-4">
+          <div>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-medium text-white">Subsystems</h3>
+              <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] p-0.5 text-[11px]">
+                {(["all", "active", "offline"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setWatchlistFilter(tab)}
+                    className={`rounded-full px-2.5 py-1 capitalize transition ${
+                      watchlistFilter === tab
+                        ? "bg-[#DFC5FE] font-medium text-[#0B0A10]"
+                        : "text-zinc-400 hover:text-white"
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {subsystemRows.map((item) => (
+                <div
+                  key={item.code}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.04] bg-white/[0.02] px-3 py-2.5 transition hover:border-white/[0.1] hover:bg-white/[0.04]"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-[#191724] font-mono text-xs font-semibold text-zinc-200">
+                      {item.code}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-white">{item.name}</p>
+                      <p className="truncate text-[11px] text-zinc-500">{item.subtitle}</p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-mono text-xs font-medium text-zinc-100">{item.metric}</p>
+                    <p
+                      className={`font-mono text-[11px] ${
+                        item.online ? "text-emerald-400" : "text-amber-300"
+                      }`}
+                    >
+                      {item.delta}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs text-zinc-400">
+            <span>Pipeline Readiness</span>
+            <span className="font-mono font-semibold text-[#DFC5FE]">{readinessPct}%</span>
+          </div>
+        </div>
+
+        {/* Column 3: 2x2 Unit Metrics Bento ("My Portfolio" Helios Exact Layout) */}
+        <div className="hud-card glass-panel flex flex-col justify-between p-5 lg:col-span-4">
+          <div className="mb-4 flex items-center justify-between">
+            <h3 className="text-base font-medium text-white">Unit Overview</h3>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onNavigate?.("monitor")}
+                className="rounded-full border border-white/[0.1] bg-white/[0.03] px-3 py-1 text-xs text-zinc-300 transition hover:text-white"
+              >
+                See all
+              </button>
+              <button
+                type="button"
+                aria-label="Open hardware monitor"
+                onClick={() => onNavigate?.("monitor")}
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.03] text-zinc-300 transition hover:border-purple-300/35 hover:text-white"
+              >
+                <ArrowUpRight className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
 
-          <div className="mt-4 h-14 w-full">
-            <svg viewBox="0 0 600 70" className="h-full w-full overflow-visible">
-              <defs>
-                <linearGradient id="heroWaveGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.25" />
-                  <stop offset="50%" stopColor="#60A5FA" stopOpacity="1" />
-                  <stop offset="100%" stopColor="#A78BFA" stopOpacity="0.9" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M 0 54 C 70 52, 95 44, 150 48 C 210 52, 240 24, 305 32 C 365 40, 410 18, 470 28 C 520 36, 555 16, 600 12"
-                fill="none"
-                stroke="url(#heroWaveGrad)"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-              <circle cx="150" cy="48" r="3" fill="#60A5FA" />
-              <circle cx="305" cy="32" r="3.5" fill="#93C5FD" />
-              <circle cx="470" cy="28" r="3" fill="#A78BFA" />
-              <circle cx="596" cy="13" r="4" fill="#C4B5FD" />
-            </svg>
-          </div>
-        </div>
-
-        <div className="hud-card glass-panel flex flex-col justify-between p-5">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <p className="text-base font-medium text-white">{clock.date}</p>
-              <p className="text-xs text-zinc-400">{clock.day}</p>
-            </div>
-            <span className="rounded-lg border border-violet-400/30 bg-violet-500/15 px-2.5 py-1 font-mono text-[11px] uppercase text-violet-200">
-              {health?.ai_provider || "gemini"}
-            </span>
-          </div>
-
-          <div className="my-4 flex items-center gap-3">
-            <HudIconBadge icon={Server} tone="blue" />
-            <div>
-              <p className="text-xl font-semibold text-white">
-                {health?.status === "ok"
-                  ? "Operational"
-                  : health?.status === "degraded"
-                  ? "Degraded"
-                  : "Offline"}
-              </p>
-              <p className="font-mono text-xs text-zinc-400">
-                Uptime {formatUptime(health?.uptime_seconds)}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] pt-3 font-mono text-[11px] text-zinc-400">
-            <span className="truncate">
-              Search: {health?.google_search_enabled ? "Live Web" : "Off"}
-            </span>
-            <span className="truncate">{health?.models.tts || "eleven_turbo_v2_5"}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Row 2: 3-Column Bento Gauges + HUD Reticle Core */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <div className="hud-card glass-panel flex flex-col justify-between p-5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <HudIconBadge icon={Gauge} tone="blue" size="sm" />
-              <h3 className="text-sm font-medium text-white">Pipeline Readiness</h3>
-            </div>
-            <span className="font-mono text-xs text-zinc-400">Core</span>
-          </div>
-
-          <div className="my-4 flex items-center justify-between gap-4">
-            <div>
-              <p className="text-3xl font-semibold text-white">{readinessPct}%</p>
-              <p className="mt-1 text-xs text-zinc-400">
-                {readinessPct === 100 ? "All subsystems active" : "Verify backend env"}
-              </p>
-            </div>
-            <RingGauge
-              percent={readinessPct}
-              label={`${readyChecks.filter(Boolean).length}/4`}
-              sublabel="Active"
-              gradientId="ringReady"
-              fromColor="#38BDF8"
-              toColor="#8B5CF6"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 border-t border-white/[0.07] pt-3">
-            <div>
-              <p className="text-[11px] text-zinc-400">Total Queries</p>
-              <p className="mt-0.5 text-lg font-semibold text-white">
-                {metrics?.total_questions ?? 0}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-zinc-400">Memory Threads</p>
-              <p className="mt-0.5 text-lg font-semibold text-white">
-                {metrics?.total_conversations ?? 0}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="hud-card glass-panel p-5">
-          <RobotOledPreview
-            mood={robot?.mood || "IDLE"}
-            state={robot?.state || "offline"}
-            online={robot?.online ?? false}
-          />
-          <div className="mt-2 flex items-center justify-between border-t border-white/[0.07] pt-2.5 text-xs">
-            <span className="text-zinc-400">Unit Identifier</span>
-            <span className="font-mono text-zinc-200">
-              {robot?.device_id || "ultron-esp32-01"}
-            </span>
-          </div>
-        </div>
-
-        <div className="hud-card glass-panel flex flex-col justify-between p-5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <HudIconBadge icon={Activity} tone="violet" size="sm" />
-              <h3 className="text-sm font-medium text-white">Subsystem Matrix</h3>
-            </div>
-            <span className="font-mono text-xs text-violet-300">
-              {metrics?.avg_processing_ms ? `${metrics.avg_processing_ms} ms avg` : "Standby"}
-            </span>
-          </div>
-
-          <div className="my-3 flex items-center justify-center">
-            <RingGauge
-              percent={latencyPct}
-              label={`${latencyPct}%`}
-              sublabel={health?.status === "ok" ? "Optimal" : "Check"}
-              gradientId="ringStatus"
-              fromColor="#3B82F6"
-              toColor="#A78BFA"
-            />
-          </div>
-
-          <div className="space-y-2.5">
-            <div>
-              <div className="mb-1 flex justify-between text-xs">
-                <span className="text-zinc-400">PCM Audio Engine</span>
-                <span className="font-mono text-zinc-200">{audioPipelinePct}%</span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="hud-bar h-full rounded-full bg-gradient-to-r from-blue-500 to-violet-500"
-                  style={{ width: `${audioPipelinePct}%` }}
-                />
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-1 flex justify-between text-xs">
-                <span className="text-zinc-400">Robot Wi-Fi Link</span>
-                <span className="font-mono text-zinc-200">
-                  {robot?.wifi_rssi ? `${robot.wifi_rssi} dBm` : robot?.online ? "Online" : "Offline"}
-                </span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="hud-bar h-full rounded-full bg-gradient-to-r from-sky-400 to-blue-500"
-                  style={{ width: `${wifiPct}%` }}
-                />
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-1 flex justify-between text-xs">
-                <span className="text-zinc-400">Neural Speed Index</span>
-                <span className="font-mono text-zinc-200">{latencyPct}%</span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="hud-bar h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-400"
-                  style={{ width: `${latencyPct}%` }}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Row 3: 7-Day Pill Bar Chart + Quick Launch Bento Grid */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <div className="hud-card glass-panel p-5 lg:col-span-2">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <HudIconBadge icon={Cpu} tone="violet" size="sm" />
-              <div>
-                <h3 className="text-sm font-medium text-white">7-Day Neural Traffic</h3>
-                <p className="text-xs text-zinc-400">
-                  Hardware voice interactions vs dashboard prompts.
-                </p>
-              </div>
-            </div>
-            <span className="rounded-full border border-violet-400/30 bg-violet-500/10 px-2.5 py-0.5 font-mono text-[11px] text-violet-200">
-              Live SQLite
-            </span>
-          </div>
-
-          {analytics && analytics.activity_series.some((d) => d.voice > 0 || d.text > 0) ? (
-            <div className="h-56 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={analytics.activity_series}>
-                  <defs>
-                    <linearGradient id="barVoiceGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#60A5FA" />
-                      <stop offset="100%" stopColor="#2563EB" />
-                    </linearGradient>
-                    <linearGradient id="barTextGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#A78BFA" />
-                      <stop offset="100%" stopColor="#7C3AED" />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-                  <XAxis dataKey="date" stroke="#71717A" fontSize={12} tickLine={false} axisLine={false} />
-                  <YAxis allowDecimals={false} stroke="#71717A" fontSize={12} tickLine={false} axisLine={false} />
-                  <Tooltip
-                    cursor={{ fill: "rgba(255,255,255,0.04)" }}
-                    contentStyle={{
-                      backgroundColor: "#111523",
-                      border: "1px solid rgba(139,92,246,0.3)",
-                      borderRadius: "12px",
-                      color: "#F4F4F5",
-                    }}
-                  />
-                  <Bar dataKey="voice" name="Voice" fill="url(#barVoiceGrad)" radius={[8, 8, 8, 8]} barSize={14} />
-                  <Bar dataKey="text" name="Text" fill="url(#barTextGrad)" radius={[8, 8, 8, 8]} barSize={14} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="flex h-56 items-center justify-center rounded-xl border border-dashed border-white/10 p-4 text-center text-sm text-zinc-400">
-              Send a message in Neural Chat or speak via Voice Synth to populate telemetry bars.
-            </div>
-          )}
-        </div>
-
-        <div className="hud-card glass-panel flex flex-col justify-between p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <HudIconBadge icon={Sparkles} tone="blue" size="sm" />
-              <h3 className="text-sm font-medium text-white">Quick Launch</h3>
-            </div>
-            <span className="hud-kicker">Modules</span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-2 gap-3">
             {[
-              { label: "Chat", icon: Sparkles, target: "chat" as DashboardSection },
-              { label: "Synth", icon: AudioWaveform, target: "voicelab" as DashboardSection },
-              { label: "Unit", icon: Radar, target: "monitor" as DashboardSection },
-              { label: "Logs", icon: Database, target: "history" as DashboardSection },
-              { label: "Config", icon: SlidersHorizontal, target: "settings" as DashboardSection },
-              { label: "Sync", icon: Activity, target: null },
+              {
+                value: formatUptime(health?.uptime_seconds),
+                delta: health?.status === "ok" ? "Operational" : "Offline",
+                positive: health?.status === "ok",
+                code: "CORE",
+                unit: "Cloud",
+                icon: Sparkles,
+                target: "settings" as DashboardSection,
+              },
+              {
+                value: `${wifiPct}%`,
+                delta: robot?.wifi_rssi ? `${robot.wifi_rssi} dBm` : robot?.online ? "Connected" : "Standby",
+                positive: Boolean(robot?.online),
+                code: "WIFI",
+                unit: "ESP32",
+                icon: Wifi,
+                target: "monitor" as DashboardSection,
+              },
+              {
+                value: "16 kHz",
+                delta: health?.ffmpeg_available ? "Mono s16le" : "No FFmpeg",
+                positive: Boolean(health?.ffmpeg_available),
+                code: "AUDIO",
+                unit: "I2S PCM",
+                icon: AudioWaveform,
+                target: "voicelab" as DashboardSection,
+              },
+              {
+                value: `${metrics?.total_conversations ?? 0}`,
+                delta: "SQLite Store",
+                positive: Boolean(health?.database_ok),
+                code: "LOGS",
+                unit: "Sessions",
+                icon: Database,
+                target: "history" as DashboardSection,
+              },
             ].map((tile) => {
               const Icon = tile.icon;
               return (
                 <button
-                  key={tile.label}
+                  key={tile.code}
                   type="button"
-                  onClick={() => {
-                    if (tile.target && onNavigate) {
-                      onNavigate(tile.target);
-                    } else {
-                      onRefresh();
-                    }
-                  }}
-                  className="glass-subpanel flex flex-col items-center justify-center gap-1.5 px-2 py-4 text-xs font-medium text-zinc-300 transition-all duration-300 hover:border-violet-400/45 hover:bg-[#192036] hover:text-white active:scale-[0.97]"
+                  onClick={() => onNavigate?.(tile.target)}
+                  className="glass-subpanel flex flex-col justify-between p-3.5 text-left"
                 >
-                  <Icon className="h-4 w-4 text-violet-300" />
-                  <span>{tile.label}</span>
+                  <div>
+                    <p className="font-display text-lg font-semibold text-white">
+                      {tile.value}
+                    </p>
+                    <p
+                      className={`mt-0.5 font-mono text-[11px] ${
+                        tile.positive ? "text-emerald-400" : "text-zinc-400"
+                      }`}
+                    >
+                      {tile.delta}
+                    </p>
+                  </div>
+                  <div className="mt-4 flex items-center justify-between text-[11px] text-zinc-400">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-zinc-200">
+                      <Icon className="h-3.5 w-3.5 text-[#C4A7E7]" />
+                      {tile.code}
+                    </span>
+                    <span className="text-zinc-500">{tile.unit}</span>
+                  </div>
                 </button>
               );
             })}
           </div>
 
-          <div className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#121624] px-3 py-2 text-xs">
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-zinc-400">
-              <Wifi className="h-3.5 w-3.5 text-blue-400" />
-              <span>Active Stack</span>
+          <div className="mt-4 flex items-center justify-between text-[11px] text-zinc-400">
+            <span className="inline-flex items-center gap-1.5">
+              <Cpu className="h-3.5 w-3.5 text-zinc-400" />
+              <span>INMP441 + MAX98357A</span>
             </span>
-            <span className="truncate font-mono text-[11px] text-violet-300">
-              {health?.models.chat} · {health?.models.tts}
+            <span className="inline-flex items-center gap-1.5">
+              <Globe className="h-3.5 w-3.5 text-zinc-400" />
+              <span>EN / ML</span>
             </span>
           </div>
         </div>
       </div>
+
+      {/* HELIOS BOTTOM FULL-WIDTH SPLINE AREA CHART ("Portfolio Performance" Exact Layout) */}
+      <section className="hud-card glass-panel p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-medium text-white">Neural Activity</h3>
+            <p className="text-xs text-zinc-400">
+              7-day persisted hardware voice requests & dashboard conversations
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] p-1 text-xs">
+            {(
+              [
+                { id: "both", label: "All" },
+                { id: "voice", label: "Voice" },
+                { id: "text", label: "Chat" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setChartSeries(opt.id)}
+                className={`rounded-full px-3 py-1 transition ${
+                  chartSeries === opt.id
+                    ? "bg-[#DFC5FE] font-medium text-[#0B0A10]"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {analytics && analytics.activity_series.some((d) => d.voice > 0 || d.text > 0) ? (
+          <div className="h-56 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={analytics.activity_series}>
+                <defs>
+                  <linearGradient id="plumAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#DFC5FE" stopOpacity={0.34} />
+                    <stop offset="100%" stopColor="#DFC5FE" stopOpacity={0} />
+                  </linearGradient>
+                  <linearGradient id="indigoAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#A78BFA" stopOpacity={0.28} />
+                    <stop offset="100%" stopColor="#A78BFA" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="4 4" stroke="rgba(255,255,255,0.05)" vertical={false} />
+                <XAxis dataKey="date" stroke="#71717A" fontSize={11} tickLine={false} axisLine={false} />
+                <YAxis allowDecimals={false} stroke="#71717A" fontSize={11} tickLine={false} axisLine={false} />
+                <Tooltip
+                  cursor={{ stroke: "rgba(223,197,254,0.35)", strokeDasharray: "4 4" }}
+                  contentStyle={{
+                    backgroundColor: "#14121C",
+                    border: "1px solid rgba(223,197,254,0.22)",
+                    borderRadius: "14px",
+                    color: "#F4F4F5",
+                    fontSize: "12px",
+                  }}
+                />
+                {(chartSeries === "both" || chartSeries === "voice") && (
+                  <Area
+                    type="monotone"
+                    dataKey="voice"
+                    name="Voice"
+                    stroke="#DFC5FE"
+                    strokeWidth={2.2}
+                    fill="url(#plumAreaGrad)"
+                  />
+                )}
+                {(chartSeries === "both" || chartSeries === "text") && (
+                  <Area
+                    type="monotone"
+                    dataKey="text"
+                    name="Text"
+                    stroke="#A78BFA"
+                    strokeWidth={2}
+                    fill="url(#indigoAreaGrad)"
+                  />
+                )}
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <div className="flex h-48 items-center justify-center rounded-2xl border border-dashed border-white/[0.08] p-4 text-center text-xs text-zinc-400">
+            Start a conversation in AI Chat or capture voice in Voice Lab to visualize spline telemetry.
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Cpu, KeyRound, Save, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { CheckCircle2, KeyRound, Save, ShieldCheck } from "lucide-react";
 import { AnimatedText } from "../components/AnimatedText";
-import { HudIconBadge } from "../components/HudIconBadge";
 import { useSectionMotion } from "../hooks/useSectionMotion";
 import { api } from "../services/api";
 import type { RuntimeSettingsResponse } from "../types";
@@ -67,7 +66,7 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
       });
       setNewDeviceToken("");
       onSettingsUpdated(updated);
-      setSavedBanner("Configuration synced to cloud backend.");
+      setSavedBanner("Settings saved to cloud backend.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save settings.");
     } finally {
@@ -76,52 +75,45 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
   };
 
   return (
-    <form ref={pageRef} onSubmit={handleSave} className="space-y-5">
+    <form ref={pageRef} onSubmit={handleSave} className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <HudIconBadge icon={SlidersHorizontal} tone="violet" />
-          <div>
-            <p className="hud-kicker">Runtime Pipeline & Vault</p>
-            <AnimatedText
-              text="SYSTEM CONFIG"
-              as="h2"
-              mode="chars"
-              className="mt-0.5 text-xl font-bold tracking-wider text-white sm:text-2xl"
-            />
-            <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
-              Tune AI models, voice persona, context memory window, and ESP32 authentication.
-            </p>
-          </div>
+        <div>
+          <AnimatedText
+            text="Settings"
+            as="h2"
+            mode="words"
+            className="font-display text-xl font-semibold text-white"
+          />
+          <p className="text-xs text-zinc-400 sm:text-sm">
+            Configure cloud AI models, voice persona, memory window, and device authentication.
+          </p>
         </div>
         <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">
           <Save className="h-4 w-4" />
-          <span>{saving ? "Syncing..." : "Commit Config"}</span>
+          <span>{saving ? "Saving..." : "Save Settings"}</span>
         </button>
       </div>
 
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
+          className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200 sm:text-sm"
         >
           {error}
         </div>
       )}
 
       {savedBanner && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+        <div className="flex items-center gap-2 rounded-2xl border border-emerald-400/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200 sm:text-sm">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{savedBanner}</span>
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* AI Model Stack */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* AI Model Pipeline */}
         <div className="hud-card glass-panel space-y-4 p-5">
-          <div className="flex items-center gap-2.5">
-            <HudIconBadge icon={Cpu} tone="blue" size="sm" />
-            <h3 className="text-sm font-semibold text-white">01 · Neural & Voice Models</h3>
-          </div>
+          <h3 className="text-base font-medium text-white">AI Model Pipeline</h3>
 
           <div>
             <label className="mb-1.5 block text-xs font-medium text-zinc-400">
@@ -134,7 +126,7 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
             >
               {(settings?.options.chat_models || ["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini"]).map(
                 (m) => (
-                  <option key={m} value={m}>
+                  <option key={m} value={m} className="bg-[#111017]">
                     {m}
                   </option>
                 ),
@@ -158,7 +150,7 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
                   "whisper-1",
                 ]
               ).map((m) => (
-                <option key={m} value={m}>
+                <option key={m} value={m} className="bg-[#111017]">
                   {m}
                 </option>
               ))}
@@ -177,7 +169,7 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
               >
                 {(settings?.options.tts_models || ["gpt-4o-mini-tts", "tts-1", "tts-1-hd"]).map(
                   (m) => (
-                    <option key={m} value={m}>
+                    <option key={m} value={m} className="bg-[#111017]">
                       {m}
                     </option>
                   ),
@@ -187,7 +179,7 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                Default Voice ID
+                Voice Selection
               </label>
               <select
                 value={ttsVoice}
@@ -195,7 +187,7 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
                 className="input-field"
               >
                 {(settings?.options.tts_voices || ["alloy", "nova", "coral", "verse"]).map((v) => (
-                  <option key={v} value={v}>
+                  <option key={v} value={v} className="bg-[#111017]">
                     {v}
                   </option>
                 ))}
@@ -217,11 +209,8 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
         </div>
 
         {/* Memory & Security */}
-        <div className="hud-card glass-panel space-y-4 p-5">
-          <div className="flex items-center gap-2.5">
-            <HudIconBadge icon={ShieldCheck} tone="emerald" size="sm" />
-            <h3 className="text-sm font-semibold text-white">02 · Memory & Vault Security</h3>
-          </div>
+        <div className="hud-card glass-panel afterglow-card space-y-4 p-5">
+          <h3 className="text-base font-medium text-white">Memory & Device Security</h3>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -240,7 +229,7 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                Memory Window (turns)
+                Conversation Memory Window
               </label>
               <input
                 type="number"
@@ -257,18 +246,18 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
             <div className="flex items-center justify-between text-xs">
               <span className="inline-flex items-center gap-1.5 font-medium text-zinc-200">
                 <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                <span>Provider Credentials</span>
+                <span>AI Provider Key Status</span>
               </span>
               <span
                 className={`font-mono ${
                   settings?.openai_configured ? "text-emerald-300" : "text-amber-300"
                 }`}
               >
-                {settings?.openai_configured ? "Secured (Server Env)" : "Missing"}
+                {settings?.openai_configured ? "Configured (Server Env)" : "Missing"}
               </span>
             </div>
             <p className="text-xs leading-relaxed text-zinc-400">
-              All API credentials (Gemini, OpenAI, ElevenLabs, Google Search) remain isolated inside backend environment variables and are never transmitted to the browser or ESP32.
+              All API credentials stay in backend server environment variables and are never returned to the browser or ESP32.
             </p>
           </div>
 
@@ -278,18 +267,18 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
                 Rotate Device Auth Token (min 12 chars)
               </label>
               <span className="font-mono text-zinc-400">
-                Active: {settings?.device_token_masked || "Not set"}
+                Current: {settings?.device_token_masked || "Not set"}
               </span>
             </div>
             <div className="relative">
-              <KeyRound className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-zinc-500" />
+              <KeyRound className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-zinc-500" />
               <input
                 type="password"
                 value={newDeviceToken}
                 onChange={(e) => setNewDeviceToken(e.target.value)}
                 placeholder="Enter new ESP32 device token to rotate..."
                 minLength={12}
-                className="input-field pl-9 font-mono"
+                className="input-field pl-10 font-mono"
               />
             </div>
           </div>
@@ -302,7 +291,7 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
               type="password"
               value={dashboardToken}
               onChange={(e) => setDashboardToken(e.target.value)}
-              placeholder="Required only if DASHBOARD_ACCESS_TOKEN is enabled"
+              placeholder="Only needed if DASHBOARD_ACCESS_TOKEN is set"
               className="input-field font-mono"
             />
           </div>

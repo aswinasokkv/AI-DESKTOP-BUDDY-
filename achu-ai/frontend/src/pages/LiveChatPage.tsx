@@ -4,14 +4,12 @@ import {
   Mic,
   Plus,
   Send,
-  Sparkles,
   Square,
   Trash2,
   User,
   Volume2,
 } from "lucide-react";
 import { AnimatedText } from "../components/AnimatedText";
-import { HudIconBadge } from "../components/HudIconBadge";
 import { useSectionMotion } from "../hooks/useSectionMotion";
 import { useWavRecorder } from "../hooks/useWavRecorder";
 import { api } from "../services/api";
@@ -61,6 +59,14 @@ export function LiveChatPage({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  useEffect(() => {
+    const queued = window.sessionStorage.getItem("ultron_quick_prompt");
+    if (queued) {
+      window.sessionStorage.removeItem("ultron_quick_prompt");
+      setInputText(queued);
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -236,7 +242,7 @@ export function LiveChatPage({
     try {
       await api.deleteConversation(activeSessionId);
     } catch {
-      // ignore if session had no saved messages yet
+      // ignore if unsaved
     }
     setMessages([]);
     onSessionChange(createSessionId());
@@ -251,30 +257,23 @@ export function LiveChatPage({
 
   return (
     <div ref={pageRef}>
-      <div className="hud-card glass-panel flex h-[calc(100dvh-10.5rem)] min-h-[480px] flex-col overflow-hidden lg:h-[calc(100vh-8.5rem)]">
-        {/* HUD Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0B0E18]/60 px-4 py-3.5 sm:px-5 sm:py-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <HudIconBadge icon={Sparkles} tone="violet" />
-            <div className="min-w-0">
-              <AnimatedText
-                text="NEURAL CHAT"
-                as="h2"
-                mode="chars"
-                className="text-base font-bold tracking-wider text-white sm:text-lg"
-              />
-              <p className="truncate font-mono text-[11px] text-zinc-400">
-                ID: {activeSessionId} · EN / ML Link
-              </p>
-            </div>
+      <div className="hud-card glass-panel flex h-[calc(100dvh-16rem)] min-h-[440px] flex-col overflow-hidden sm:h-[calc(100vh-14.5rem)]">
+        {/* Minimal Clean Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
+          <div>
+            <AnimatedText
+              text="AI Chat"
+              as="h2"
+              mode="words"
+              className="font-display text-lg font-semibold text-white"
+            />
+            <p className="font-mono text-[11px] text-zinc-400">
+              {activeSessionId} · English & Malayalam
+            </p>
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleNewConversation}
-              className="btn-secondary px-3 py-1.5 text-xs"
-            >
+            <button type="button" onClick={handleNewConversation} className="btn-secondary py-1.5 text-xs">
               <Plus className="h-3.5 w-3.5" />
               <span>New</span>
             </button>
@@ -282,32 +281,31 @@ export function LiveChatPage({
               type="button"
               onClick={handleClearConversation}
               disabled={messages.length === 0}
-              className="btn-secondary px-3 py-1.5 text-xs text-rose-300 hover:border-rose-500/40"
+              className="btn-secondary py-1.5 text-xs text-rose-300 hover:border-rose-400/35"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>Purge</span>
+              <span>Clear</span>
             </button>
           </div>
         </div>
 
-        {/* Messages Stream */}
+        {/* Message Stream */}
         <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
           {loadingSession ? (
             <div className="space-y-3">
-              <div className="h-16 w-2/3 animate-pulse rounded-2xl bg-[#14192A]" />
-              <div className="ml-auto h-16 w-2/3 animate-pulse rounded-2xl bg-[#14192A]" />
+              <div className="h-14 w-2/3 animate-pulse rounded-2xl bg-white/[0.04]" />
+              <div className="ml-auto h-14 w-2/3 animate-pulse rounded-2xl bg-white/[0.04]" />
             </div>
           ) : messages.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-              <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-violet-400/35 bg-gradient-to-br from-blue-600/20 to-violet-600/25 shadow-[0_0_28px_-6px_rgba(139,92,246,0.65)]">
-                <Bot className="h-7 w-7 text-violet-200" />
-              </div>
-              <p className="hud-kicker">Direct Uplink Ready</p>
-              <h3 className="mt-1 text-base font-semibold text-white">
-                Communicate with ULTRON
+            <div className="afterglow-card flex h-full flex-col items-center justify-center rounded-2xl p-6 text-center">
+              <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-purple-300/25 bg-purple-400/15 text-[#DFC5FE]">
+                <Bot className="h-5 w-5" />
+              </span>
+              <h3 className="font-display text-base font-semibold text-white">
+                Start talking with Ultron
               </h3>
               <p className="mt-1.5 max-w-md text-xs leading-relaxed text-zinc-400 sm:text-sm">
-                Enter a text command or engage voice capture in English or Malayalam. Real-time search and contextual memory remain locked to this session.
+                Ask anything in English or Malayalam using text or the microphone button below. Context persists per session.
               </p>
             </div>
           ) : (
@@ -317,22 +315,22 @@ export function LiveChatPage({
                 className={`flex gap-2.5 sm:gap-3 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
               >
                 {msg.role === "assistant" && (
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-violet-400/35 bg-violet-500/15">
-                    <Bot className="h-4 w-4 text-violet-300" />
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-purple-300/25 bg-purple-400/15">
+                    <Bot className="h-4 w-4 text-[#DFC5FE]" />
                   </div>
                 )}
 
                 <div
-                  className={`max-w-[86%] rounded-2xl border px-3.5 py-2.5 text-sm sm:max-w-[78%] sm:px-4 sm:py-3 ${
+                  className={`max-w-[85%] rounded-2xl border px-4 py-3 text-sm sm:max-w-[78%] ${
                     msg.role === "user"
-                      ? "border-violet-400/35 bg-gradient-to-br from-blue-600/20 to-violet-600/20 text-white"
-                      : "border-white/[0.09] bg-[#121625]/90 text-zinc-100"
+                      ? "border-purple-300/25 bg-[#DFC5FE]/15 text-white"
+                      : "border-white/[0.07] bg-white/[0.03] text-zinc-100"
                   }`}
                 >
                   <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
                     <span className="font-mono">
-                      {msg.source === "voice" ? "VOICE" : "TEXT"}
+                      {msg.source}
                       {msg.emotion ? ` · ${msg.emotion}` : ""}
                       {msg.searchQueries && msg.searchQueries.length > 0
                         ? ` · Web: ${msg.searchQueries[0]}`
@@ -344,15 +342,11 @@ export function LiveChatPage({
                         type="button"
                         onClick={() => void handleSpeakMessage(msg)}
                         disabled={speakingId === msg.id}
-                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#1A2036] px-2 py-1 text-xs font-medium text-violet-200 transition hover:border-violet-400/45 hover:text-white disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-[#DFC5FE] transition hover:border-purple-300/35 hover:text-white disabled:opacity-50"
                       >
-                        <Volume2 className="h-3.5 w-3.5" />
+                        <Volume2 className="h-3 w-3" />
                         <span>
-                          {speakingId === msg.id
-                            ? "Synth..."
-                            : msg.audioUrl
-                            ? "Replay"
-                            : "Speak"}
+                          {speakingId === msg.id ? "Loading..." : msg.audioUrl ? "Replay" : "Speak"}
                         </span>
                       </button>
                     )}
@@ -360,8 +354,8 @@ export function LiveChatPage({
                 </div>
 
                 {msg.role === "user" && (
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-blue-400/35 bg-blue-500/15">
-                    <User className="h-4 w-4 text-blue-300" />
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.05]">
+                    <User className="h-4 w-4 text-zinc-300" />
                   </div>
                 )}
               </div>
@@ -370,20 +364,19 @@ export function LiveChatPage({
           <div ref={bottomRef} />
         </div>
 
-        {/* Error Banner */}
         {(error || recorder.error) && (
           <div
             role="alert"
-            className="mx-4 mb-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 sm:mx-5"
+            className="mx-4 mb-2 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 sm:mx-5"
           >
             {error || recorder.error}
           </div>
         )}
 
-        {/* Composer */}
+        {/* Rounded Composer */}
         <form
           onSubmit={handleSendText}
-          className="border-t border-white/[0.08] bg-[#0B0E18]/90 p-3 backdrop-blur-xl sm:p-4"
+          className="border-t border-white/[0.06] bg-[#0B0A10]/85 p-3 sm:p-4"
         >
           <div className="flex items-center gap-2">
             <button
@@ -391,19 +384,19 @@ export function LiveChatPage({
               onClick={() => void handleVoiceToggle()}
               disabled={sending}
               aria-label={recorder.isRecording ? "Stop voice recording" : "Record voice message"}
-              className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border px-3 text-sm font-medium transition-all duration-300 ease-achu focus:outline-none focus:ring-2 focus:ring-violet-500/50 ${
+              className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-xs font-medium transition ${
                 recorder.isRecording
-                  ? "border-rose-500/60 bg-rose-600/20 text-rose-200"
-                  : "border-white/10 bg-[#14192A] text-zinc-200 hover:border-violet-400/45"
+                  ? "border-rose-400/50 bg-rose-500/20 text-rose-200"
+                  : "border-white/[0.1] bg-white/[0.04] text-zinc-200 hover:border-purple-300/35"
               }`}
             >
               {recorder.isRecording ? (
                 <>
-                  <Square className="h-4 w-4 fill-current" />
-                  <span className="font-mono text-xs">{recorder.durationSec.toFixed(1)}s</span>
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <span className="font-mono">{recorder.durationSec.toFixed(1)}s</span>
                 </>
               ) : (
-                <Mic className="h-4 w-4 text-violet-300" />
+                <Mic className="h-4 w-4 text-[#DFC5FE]" />
               )}
             </button>
 
@@ -413,20 +406,20 @@ export function LiveChatPage({
               onChange={(e) => setInputText(e.target.value)}
               placeholder={
                 recorder.isRecording
-                  ? "Listening through mic..."
-                  : "Transmit prompt in English or Malayalam..."
+                  ? "Listening through microphone..."
+                  : "Ask Ultron anything..."
               }
               disabled={sending || recorder.isRecording}
-              className="input-field h-10"
+              className="input-field h-10 rounded-full"
             />
 
             <button
               type="submit"
               disabled={sending || recorder.isRecording || !inputText.trim()}
-              className="btn-primary h-10 shrink-0 px-3.5 sm:px-4"
+              className="btn-primary h-10 shrink-0 px-4"
             >
-              <Send className="h-4 w-4" />
-              <span className="hidden sm:inline">{sending ? "Thinking..." : "Transmit"}</span>
+              <Send className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{sending ? "..." : "Send"}</span>
             </button>
           </div>
         </form>

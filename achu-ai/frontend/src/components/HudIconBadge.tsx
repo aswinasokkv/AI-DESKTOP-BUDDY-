@@ -9,15 +9,15 @@ interface HudIconBadgeProps {
 
 const TONE_CLASSES: Record<NonNullable<HudIconBadgeProps["tone"]>, string> = {
   violet:
-    "border-violet-400/30 bg-gradient-to-br from-violet-500/25 via-indigo-500/15 to-blue-500/20 text-violet-300 shadow-[0_0_20px_-6px_rgba(139,92,246,0.55)]",
+    "border-purple-300/20 bg-purple-400/15 text-[#DFC5FE]",
   blue:
-    "border-blue-400/30 bg-gradient-to-br from-blue-500/25 via-cyan-500/15 to-indigo-500/20 text-blue-300 shadow-[0_0_20px_-6px_rgba(59,130,246,0.55)]",
+    "border-white/[0.1] bg-white/[0.06] text-zinc-200",
   emerald:
-    "border-emerald-400/30 bg-gradient-to-br from-emerald-500/25 via-teal-500/15 to-cyan-500/20 text-emerald-300 shadow-[0_0_20px_-6px_rgba(16,185,129,0.45)]",
+    "border-emerald-400/25 bg-emerald-500/15 text-emerald-300",
   amber:
-    "border-amber-400/30 bg-gradient-to-br from-amber-500/25 via-orange-500/15 to-rose-500/20 text-amber-300 shadow-[0_0_20px_-6px_rgba(245,158,11,0.45)]",
+    "border-amber-400/25 bg-amber-500/15 text-amber-300",
   rose:
-    "border-rose-400/30 bg-gradient-to-br from-rose-500/25 via-pink-500/15 to-violet-500/20 text-rose-300 shadow-[0_0_20px_-6px_rgba(244,63,94,0.45)]",
+    "border-rose-400/25 bg-rose-500/15 text-rose-300",
 };
 
 export function HudIconBadge({
@@ -26,7 +26,7 @@ export function HudIconBadge({
   size = "md",
   className = "",
 }: HudIconBadgeProps) {
-  const sizing = size === "sm" ? "h-8 w-8 rounded-xl" : "h-9 w-9 rounded-xl";
+  const sizing = size === "sm" ? "h-8 w-8 rounded-full" : "h-10 w-10 rounded-full";
   const iconSize = size === "sm" ? "h-4 w-4" : "h-[18px] w-[18px]";
 
   return (

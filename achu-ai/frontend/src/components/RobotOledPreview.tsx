@@ -9,114 +9,89 @@ interface RobotOledPreviewProps {
   mood: RobotMood;
   state: RobotState;
   online: boolean;
+  size?: "hero" | "compact";
 }
 
-export function RobotOledPreview({ mood, state, online }: RobotOledPreviewProps) {
-  const effectiveMood: RobotMood = online ? mood : "SLEEPY";
-  const reticleRef = useRef<HTMLDivElement | null>(null);
+export function RobotOledPreview({
+  mood,
+  state,
+  online,
+  size = "compact",
+}: RobotOledPreviewProps) {
+  const effectiveMood: RobotMood = online ? mood : "IDLE";
+  const scopeRef = useRef<HTMLDivElement | null>(null);
 
   useGSAP(
     () => {
       const mm = gsap.matchMedia();
       mm.add("(prefers-reduced-motion: no-preference)", () => {
-        gsap.to(".hud-reticle-spin", {
-          rotation: 360,
-          duration: 28,
+        gsap.to(".oled-aura-ring", {
+          scale: 1.05,
+          opacity: 0.8,
+          duration: 2.4,
           repeat: -1,
-          ease: "none",
-          transformOrigin: "50% 50%",
-        });
-        gsap.to(".hud-reticle-reverse", {
-          rotation: -360,
-          duration: 18,
-          repeat: -1,
-          ease: "none",
-          transformOrigin: "50% 50%",
+          yoyo: true,
+          ease: "sine.inOut",
         });
       });
     },
-    { scope: reticleRef },
+    { scope: scopeRef },
   );
 
+  const outerSize = size === "hero" ? "h-36 w-36" : "h-32 w-32";
+
   return (
-    <div ref={reticleRef} className="relative flex flex-col items-center justify-center py-1">
-      <div className="mb-3 flex w-full items-center justify-between">
-        <span className="hud-kicker">HUD Reticle Core</span>
-        <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-0.5 font-mono text-[11px] text-violet-200">
-          {effectiveMood}
-        </span>
-      </div>
+    <div ref={scopeRef} className="relative flex flex-col items-center justify-center">
+      <div className={`relative flex items-center justify-center ${outerSize}`}>
+        <div className="oled-aura-ring pointer-events-none absolute inset-0 rounded-full bg-purple-400/20 blur-xl" />
 
-      {/* Concentric HUD Reticle Ring wrapping the 128x64 OLED */}
-      <div className="relative flex h-44 w-full max-w-[290px] items-center justify-center">
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="hud-reticle-spin h-44 w-44 rounded-full border border-violet-500/30 shadow-[0_0_40px_-10px_rgba(139,92,246,0.45)]" />
-          <div className="hud-reticle-reverse absolute h-36 w-36 rounded-full border border-dashed border-blue-400/30" />
-          <div className="absolute h-px w-full bg-gradient-to-r from-transparent via-violet-500/35 to-transparent" />
-          <div className="absolute h-full w-px bg-gradient-to-b from-transparent via-blue-500/35 to-transparent" />
-        </div>
-
-        {/* Central 128x64 OLED Display */}
-        <div className="relative z-10 flex aspect-[2/1] w-[214px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-violet-400/40 bg-[#050711]/95 p-3 shadow-[0_0_28px_-6px_rgba(99,102,241,0.55)]">
-          <div className="flex items-center justify-center gap-6">
+        <div className="relative z-10 flex h-24 w-36 flex-col items-center justify-center rounded-2xl border border-purple-200/20 bg-[#0A090F]/95 px-3 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+          <div className="flex items-center justify-center gap-4">
             {effectiveMood === "ERROR" ? (
               <>
-                <span className="font-mono text-2xl font-bold text-rose-400">X</span>
-                <span className="font-mono text-2xl font-bold text-rose-400">X</span>
+                <span className="font-mono text-lg font-bold text-rose-400">X</span>
+                <span className="font-mono text-lg font-bold text-rose-400">X</span>
               </>
             ) : effectiveMood === "SLEEPY" ? (
               <>
-                <div className="h-1.5 w-8 rounded-full bg-sky-300/75" />
-                <div className="h-1.5 w-8 rounded-full bg-sky-300/75" />
+                <div className="h-1 w-6 rounded-full bg-[#DFC5FE]/70" />
+                <div className="h-1 w-6 rounded-full bg-[#DFC5FE]/70" />
               </>
             ) : effectiveMood === "HAPPY" ? (
               <>
-                <div className="h-4 w-8 rounded-t-full border-t-4 border-violet-300" />
-                <div className="h-4 w-8 rounded-t-full border-t-4 border-violet-300" />
+                <div className="h-3 w-6 rounded-t-full border-t-[3px] border-[#DFC5FE]" />
+                <div className="h-3 w-6 rounded-t-full border-t-[3px] border-[#DFC5FE]" />
               </>
             ) : effectiveMood === "THINKING" ? (
               <>
-                <div className="h-6 w-7 animate-pulse rounded-lg bg-violet-400" />
-                <div className="h-3.5 w-7 rounded-lg bg-sky-300" />
+                <div className="h-5 w-5 animate-pulse rounded-lg bg-[#C4A7E7]" />
+                <div className="h-3 w-5 rounded-lg bg-purple-200/80" />
               </>
             ) : effectiveMood === "LISTENING" ? (
               <>
-                <div className="h-8 w-7 rounded-xl bg-sky-300 ring-2 ring-blue-400/70" />
-                <div className="h-8 w-7 rounded-xl bg-sky-300 ring-2 ring-blue-400/70" />
+                <div className="h-6 w-5 rounded-full bg-[#DFC5FE] ring-2 ring-purple-400/50" />
+                <div className="h-6 w-5 rounded-full bg-[#DFC5FE] ring-2 ring-purple-400/50" />
               </>
             ) : (
               <>
-                <div className="h-7 w-7 rounded-xl bg-sky-300" />
-                <div className="h-7 w-7 rounded-xl bg-sky-300" />
+                <div className="h-5 w-5 rounded-full bg-[#DFC5FE]" />
+                <div className="h-5 w-5 rounded-full bg-[#DFC5FE]" />
               </>
             )}
           </div>
 
-          <div className="mt-3 flex h-3.5 items-center justify-center gap-1.5">
+          <div className="mt-2.5 flex h-2.5 items-center justify-center gap-1">
             {effectiveMood === "SPEAKING" ? (
               <>
-                <span className="h-2.5 w-1 animate-pulse rounded-full bg-sky-300" />
-                <span className="h-3.5 w-1 animate-pulse rounded-full bg-blue-400" />
-                <span className="h-2 w-1 animate-pulse rounded-full bg-sky-300" />
-                <span className="h-3.5 w-1 animate-pulse rounded-full bg-violet-400" />
-                <span className="h-2 w-1 animate-pulse rounded-full bg-sky-300" />
+                <span className="h-2 w-0.5 animate-pulse rounded-full bg-[#DFC5FE]" />
+                <span className="h-3 w-0.5 animate-pulse rounded-full bg-purple-300" />
+                <span className="h-2 w-0.5 animate-pulse rounded-full bg-[#DFC5FE]" />
               </>
-            ) : effectiveMood === "LISTENING" ? (
-              <span className="font-mono text-[10px] tracking-widest text-sky-300">
-                LISTENING...
-              </span>
-            ) : effectiveMood === "THINKING" ? (
-              <span className="font-mono text-[10px] tracking-widest text-violet-300">
-                THINKING...
-              </span>
             ) : (
-              <div className="h-1 w-8 rounded-full bg-sky-300/60" />
+              <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-zinc-400">
+                {online ? state : "0x3C · READY"}
+              </span>
             )}
-          </div>
-
-          <div className="absolute bottom-1 left-2.5 right-2.5 flex items-center justify-between font-mono text-[9px] text-sky-300/60">
-            <span>I2C 0x3C</span>
-            <span>{online ? state.toUpperCase() : "STANDBY"}</span>
           </div>
         </div>
       </div>
