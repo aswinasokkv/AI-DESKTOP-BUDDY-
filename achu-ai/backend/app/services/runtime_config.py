@@ -163,7 +163,13 @@ def generate_gemini_with_fallback(
                 return resp, model_name
             except Exception as exc:
                 last_exc = exc
-                if config is not None and "thinking" in str(exc).lower():
+                err_upper = str(exc).upper()
+                has_thinking = getattr(config, "thinking_config", None) is not None
+                if config is not None and has_thinking and (
+                    "THINKING" in err_upper
+                    or "INVALID_ARGUMENT" in err_upper
+                    or "400" in err_upper
+                ):
                     try:
                         stripped_cfg = config.model_copy(update={"thinking_config": None})
                         kwargs["config"] = stripped_cfg

@@ -141,6 +141,7 @@ _VOICE_SINGLE_PASS_RE = re.compile(
 def _build_gemini_config(
     instructions: str,
     max_output_tokens: int,
+    model: str = "",
     tools: object = None,
 ) -> genai_types.GenerateContentConfig:
     kwargs: dict = {
@@ -149,7 +150,7 @@ def _build_gemini_config(
         "tools": tools,
     }
     thinking_cls = getattr(genai_types, "ThinkingConfig", None)
-    if thinking_cls is not None:
+    if thinking_cls is not None and model.startswith("gemini-2.5"):
         try:
             kwargs["thinking_config"] = thinking_cls(thinking_budget=0)
         except Exception:
@@ -204,6 +205,7 @@ def _generate_gemini_with_search(
     config = _build_gemini_config(
         instructions=instructions,
         max_output_tokens=max(140, min(800, max_answer_words * 3)),
+        model=model,
         tools=tools,
     )
 
@@ -470,6 +472,7 @@ def generate_voice_reply_single_pass(
     config = _build_gemini_config(
         instructions=instructions,
         max_output_tokens=max(160, min(600, voice_word_cap * 4 + 80)),
+        model=model,
         tools=tools,
     )
 

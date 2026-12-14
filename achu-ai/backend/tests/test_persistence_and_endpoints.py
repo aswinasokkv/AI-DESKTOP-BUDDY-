@@ -428,5 +428,37 @@ def test_gemini_single_pass_voice_ask_saves_turn_and_returns_pcm(client, monkeyp
     assert len(resp.content) == 3200
 
 
+def test_gemini_strips_thinking_config_on_400_invalid_argument() -> None:
+    from types import SimpleNamespace
+    from google.genai import types as genai_types
+    from app.services.runtime_config import generate_gemini_with_fallback
+
+    seen_thinking = []
+
+    class _FakeModels:
+        def generate_content(self, **kwargs):
+            cfg = kwargs.get("config")
+            seen_thinking.append(getattr(cfg, "thinking_config", None))
+            if getattr(cfg, "thinking_config", None) is not None:
+                raise RuntimeError(
+                    "400 INVALID_ARGUMENT. {'error': {'code': 400, 'message': 'Request contains an invalid argument.'}}"
+                )
+            return SimpleNamespace(text="Recovered without thinking_config")
+
+    cfg = genai_types.GenerateContentConfig(
+        system_instruction="test",
+        thinking_config=genai_types.ThinkingConfig(thinking_budget=0),
+    )
+    resp, _used = generate_gemini_with_fallback(
+        client=SimpleNamespace(models=_FakeModels()),
+        primary_model="gemini-3.5-flash-lite",
+        contents="Hi",
+        config=cfg,
+    )
+    assert resp.text == "Recovered without thinking_config"
+    assert seen_thinking[0] is not None
+    assert seen_thinking[1] is None
+
+
 
 
