@@ -157,6 +157,7 @@ export function App() {
           loading={loading}
           error={error}
           onRefresh={() => void refreshTelemetry()}
+          onNavigate={setSection}
         />
       )}
 

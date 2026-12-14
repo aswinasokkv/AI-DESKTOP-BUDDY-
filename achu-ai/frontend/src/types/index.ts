@@ -32,6 +32,8 @@ export interface HealthResponse {
   uptime_seconds: number;
   timestamp: string;
   ai_configured: boolean;
+  ai_provider?: string;
+  google_search_enabled?: boolean;
   device_auth_configured: boolean;
   ffmpeg_available: boolean;
   database_ok: boolean;
