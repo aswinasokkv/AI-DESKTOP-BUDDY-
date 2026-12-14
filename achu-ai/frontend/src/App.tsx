@@ -4,6 +4,7 @@ import { OverviewPage } from "./pages/OverviewPage";
 import { api } from "./services/api";
 import type {
   AnalyticsResponse,
+  BootstrapResponse,
   DashboardSection,
   HealthResponse,
   RobotStatusResponse,
@@ -26,6 +27,18 @@ const SettingsPage = lazy(() =>
   import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
 );
 
+const BOOTSTRAP_CACHE_KEY = "ultron_bootstrap_cache_v1";
+
+function loadCachedBootstrap(): BootstrapResponse | null {
+  try {
+    const raw = window.localStorage.getItem(BOOTSTRAP_CACHE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as BootstrapResponse;
+  } catch {
+    return null;
+  }
+}
+
 function SectionSkeleton() {
   return (
     <div className="space-y-4">
@@ -44,34 +57,41 @@ function initialSessionId(): string {
 }
 
 export function App() {
+  const [cached] = useState<BootstrapResponse | null>(() => loadCachedBootstrap());
   const [section, setSection] = useState<DashboardSection>("overview");
   const [activeSessionId, setActiveSessionId] = useState<string>(initialSessionId);
 
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [robotStatus, setRobotStatus] = useState<RobotStatusResponse | null>(null);
-  const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
-  const [settings, setSettings] = useState<RuntimeSettingsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [health, setHealth] = useState<HealthResponse | null>(() => cached?.health ?? null);
+  const [robotStatus, setRobotStatus] = useState<RobotStatusResponse | null>(
+    () => cached?.robot_status ?? null
+  );
+  const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(
+    () => cached?.analytics ?? null
+  );
+  const [settings, setSettings] = useState<RuntimeSettingsResponse | null>(
+    () => cached?.settings ?? null
+  );
+  const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState<string | null>(null);
 
   const refreshTelemetry = useCallback(async () => {
     setError(null);
     try {
-      const [h, r, a, s] = await Promise.all([
-        api.getHealth(),
-        api.getRobotStatus(),
-        api.getAnalytics(),
-        api.getSettings(),
-      ]);
-      setHealth(h);
-      setRobotStatus(r);
-      setAnalytics(a);
-      setSettings(s);
+      const bundle = await api.getBootstrap();
+      setHealth(bundle.health);
+      setRobotStatus(bundle.robot_status);
+      setAnalytics(bundle.analytics);
+      setSettings(bundle.settings);
+      try {
+        window.localStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(bundle));
+      } catch {
+        // ignore storage quota errors
+      }
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : "Unable to reach ULTRON AI cloud backend. Check BACKEND_URL or VITE_API_BASE_URL."
+          : "Unable to reach ULTRON AI cloud backend. If Render free tier is waking up, wait 20 seconds and retry."
       );
     } finally {
       setLoading(false);
@@ -81,7 +101,7 @@ export function App() {
   useEffect(() => {
     void refreshTelemetry();
 
-    // Adaptive polling: faster when actively viewing Monitor/Overview, paused when tab hidden
+    // Adaptive polling: single lightweight /api/dashboard/bootstrap request
     const intervalMs = section === "monitor" || section === "overview" ? 5000 : 12000;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {

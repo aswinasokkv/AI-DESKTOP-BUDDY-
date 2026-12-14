@@ -1,5 +1,6 @@
 import type {
   AnalyticsResponse,
+  BootstrapResponse,
   ChatResponse,
   ConversationDetail,
   ConversationSummary,
@@ -48,6 +49,8 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getBootstrap: () => requestJson<BootstrapResponse>("/api/dashboard/bootstrap"),
+
   getHealth: () => requestJson<HealthResponse>("/api/health"),
 
   getRobotStatus: () => requestJson<RobotStatusResponse>("/api/robot/status"),

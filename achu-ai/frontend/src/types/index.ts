@@ -184,3 +184,10 @@ export interface RuntimeSettingsResponse {
     tts_voices: string[];
   };
 }
+
+export interface BootstrapResponse {
+  health: HealthResponse;
+  robot_status: RobotStatusResponse;
+  analytics: AnalyticsResponse;
+  settings: RuntimeSettingsResponse;
+}

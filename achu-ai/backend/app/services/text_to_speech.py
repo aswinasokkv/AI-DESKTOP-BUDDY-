@@ -174,12 +174,12 @@ def _run_edge_tts_sync(text: str, voice: str) -> bytes:
         return asyncio.run(_synthesize_edge_mp3(text, voice))
 
 
-def _synthesize_elevenlabs_mp3(
+def _synthesize_elevenlabs_audio(
     text: str,
     voice_id: str,
     model_id: str,
     emotion: str,
-) -> bytes:
+) -> tuple[bytes, str]:
     settings = get_settings()
     if not settings.elevenlabs_configured:
         raise HTTPException(
@@ -206,43 +206,50 @@ def _synthesize_elevenlabs_mp3(
         voice_settings["use_speaker_boost"] = True
 
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{resolved_voice_id}"
+    http_client = get_http_client()
+    headers = {
+        "xi-api-key": settings.elevenlabs_api_key.strip(),
+        "Content-Type": "application/json",
+    }
+    body = {
+        "text": formatted_text,
+        "model_id": resolved_model_id,
+        "voice_settings": voice_settings,
+    }
 
-    try:
-        http_client = get_http_client()
-        resp = http_client.post(
-            url,
-            params={"output_format": "mp3_44100_128"},
-            headers={
-                "xi-api-key": settings.elevenlabs_api_key.strip(),
-                "Content-Type": "application/json",
-                "Accept": "audio/mpeg",
-            },
-            json={
-                "text": formatted_text,
-                "model_id": resolved_model_id,
-                "voice_settings": voice_settings,
-            },
-            timeout=settings.openai_timeout_seconds,
-        )
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"ElevenLabs network error: {redact_secrets(str(exc))}",
-        ) from exc
+    # Prefer direct 16kHz mono s16le PCM to skip FFmpeg transcoding overhead; fall back to MP3 if restricted
+    for out_fmt in ("pcm_16000", "mp3_44100_128"):
+        try:
+            resp = http_client.post(
+                url,
+                params={"output_format": out_fmt},
+                headers=headers,
+                json=body,
+                timeout=settings.openai_timeout_seconds,
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"ElevenLabs network error: {redact_secrets(str(exc))}",
+            ) from exc
 
-    if resp.status_code >= 400:
-        detail_msg = redact_secrets(resp.text[:300])
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"ElevenLabs TTS API failed ({resp.status_code}): {detail_msg}",
-        )
+        if resp.status_code == 200 and resp.content:
+            return resp.content, out_fmt
 
-    if not resp.content:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="ElevenLabs returned empty audio.",
-        )
-    return resp.content
+        if out_fmt == "pcm_16000" and resp.status_code in (400, 402, 403):
+            continue
+
+        if resp.status_code >= 400:
+            detail_msg = redact_secrets(resp.text[:300])
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"ElevenLabs TTS API failed ({resp.status_code}): {detail_msg}",
+            )
+
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail="ElevenLabs returned empty audio.",
+    )
 
 
 def synthesize_speech_pcm(
@@ -277,8 +284,11 @@ def synthesize_speech_pcm(
         target_voice = (
             voice if (voice and voice not in _OPENAI_VOICES and not voice.endswith("Neural")) else settings.elevenlabs_voice_id
         )
-        mp3_bytes = _synthesize_elevenlabs_mp3(cleaned, target_voice, model, resolved_emotion)
-        pcm_bytes = convert_audio_to_pcm(mp3_bytes, input_format="mp3")
+        raw_audio, out_fmt = _synthesize_elevenlabs_audio(cleaned, target_voice, model, resolved_emotion)
+        if out_fmt == "pcm_16000":
+            pcm_bytes = raw_audio[: len(raw_audio) - (len(raw_audio) % 2)]
+        else:
+            pcm_bytes = convert_audio_to_pcm(raw_audio, input_format="mp3")
         latency_ms = int((time.perf_counter() - started) * 1000)
         return TTSResult(
             pcm_bytes=pcm_bytes,

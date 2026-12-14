@@ -58,6 +58,10 @@ export function LiveChatPage({
   useEffect(() => {
     let cancelled = false;
     async function loadExistingSession() {
+      // Skip backend lookup for freshly generated local sessions before first turn
+      if (activeSessionId.startsWith("web-") && messages.length === 0) {
+        return;
+      }
       setLoadingSession(true);
       setError(null);
       try {
@@ -75,7 +79,6 @@ export function LiveChatPage({
           );
         }
       } catch {
-        // Fresh session ID not yet persisted in SQLite
         if (!cancelled) {
           setMessages([]);
         }

@@ -187,18 +187,18 @@ def test_elevenlabs_tts_routes_voice_id_and_requires_api_key(client, monkeypatch
     monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test-key-12345")
     get_settings.cache_clear()
 
-    wav_bytes = build_sine_wav_bytes(sample_rate=22050, channels=1, duration_seconds=0.25)
     captured = {}
 
     class _FakeHttpResponse:
         status_code = 200
-        content = wav_bytes
+        content = b"\x01\x00" * 4000
         text = ""
 
     def _fake_httpx_post(url, **kwargs):
         captured["url"] = url
         captured["headers"] = kwargs.get("headers")
         captured["json"] = kwargs.get("json")
+        captured["params"] = kwargs.get("params")
         return _FakeHttpResponse()
 
     class _FakePool:
@@ -206,11 +206,6 @@ def test_elevenlabs_tts_routes_voice_id_and_requires_api_key(client, monkeypatch
             return _fake_httpx_post(url, **kwargs)
 
     monkeypatch.setattr("app.services.text_to_speech.get_http_client", lambda: _FakePool())
-    # Stub convert_audio_to_pcm input_format or pass wav via convert_audio_to_pcm
-    monkeypatch.setattr(
-        "app.services.text_to_speech.convert_audio_to_pcm",
-        lambda data, input_format="mp3": b"\x01\x00" * 4000,
-    )
 
     ok = client.post(
         "/api/robot/text-to-speech",
@@ -222,6 +217,7 @@ def test_elevenlabs_tts_routes_voice_id_and_requires_api_key(client, monkeypatch
     )
     assert ok.status_code == 200
     assert captured["url"] == "https://api.elevenlabs.io/v1/text-to-speech/ufIE5LzEQaxC6o6nZyLw"
+    assert captured["params"]["output_format"] == "pcm_16000"
     assert captured["headers"]["xi-api-key"] == "el-test-key-12345"
     assert captured["json"]["model_id"] == "eleven_multilingual_v2"
     assert ok.headers["x-tts-voice"] == "ufIE5LzEQaxC6o6nZyLw"
@@ -251,7 +247,7 @@ def test_elevenlabs_v3_emotion_tags_and_chat_emotion_stripping(client, monkeypat
 
     class _FakeHttpResponse:
         status_code = 200
-        content = b"fake-mp3"
+        content = b"\x02\x00" * 2000
         text = ""
 
     def _fake_httpx_post(url, **kwargs):
@@ -263,10 +259,6 @@ def test_elevenlabs_v3_emotion_tags_and_chat_emotion_stripping(client, monkeypat
             return _fake_httpx_post(url, **kwargs)
 
     monkeypatch.setattr("app.services.text_to_speech.get_http_client", lambda: _FakePool())
-    monkeypatch.setattr(
-        "app.services.text_to_speech.convert_audio_to_pcm",
-        lambda data, input_format="mp3": b"\x02\x00" * 2000,
-    )
 
     tts_resp = client.post(
         "/api/robot/text-to-speech",
@@ -374,6 +366,15 @@ def test_realtime_bus_publishes_events_on_status_update(client) -> None:
             realtime_bus.unsubscribe(loop, q)
 
     asyncio.run(_exercise())
+
+
+def test_dashboard_bootstrap_returns_combined_payload_without_secrets(client) -> None:
+    resp = client.get("/api/dashboard/bootstrap")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert set(data.keys()) == {"health", "robot_status", "analytics", "settings"}
+    assert data["health"]["status"] == "ok"
+    assert "sk-test-super-secret-key-9999" not in str(data)
 
 
 

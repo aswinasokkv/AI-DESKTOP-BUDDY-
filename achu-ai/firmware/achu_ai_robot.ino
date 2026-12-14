@@ -42,7 +42,6 @@
 #include <Wire.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
-#include <HTTPClient.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <ArduinoJson.h>
@@ -55,7 +54,7 @@
 #define WIFI_PASSWORD      "YOUR_WIFI_PASSWORD"
 
 // Deployed Render/Cloud backend base URL (no trailing slash)
-#define BACKEND_BASE_URL   "https://your-achu-ai-backend.onrender.com"
+#define BACKEND_BASE_URL   "https://ultron-ai-backend-78g2.onrender.com"
 #define DEVICE_AUTH_TOKEN  "YOUR_DEVICE_AUTH_TOKEN"
 #define DEVICE_ID          "ultron-esp32-01"
 #define FIRMWARE_VERSION   "1.0.0"
@@ -86,12 +85,15 @@
 // ============================================================================
 // 3. Audio & Timing Constants
 // ============================================================================
-#define SAMPLE_RATE        16000
-#define MAX_RECORD_SECONDS 4
-#define WAV_HEADER_SIZE    44
-#define MAX_PCM_BYTES      (SAMPLE_RATE * 2 * MAX_RECORD_SECONDS) // 128,000 bytes
-#define HEARTBEAT_MS       25000UL
-#define SLEEP_TIMEOUT_MS   180000UL
+#define SAMPLE_RATE           16000
+#define MAX_RECORD_SECONDS    4
+#define WAV_HEADER_SIZE       44
+#define MAX_PCM_BYTES         (SAMPLE_RATE * 2 * MAX_RECORD_SECONDS) // 128,000 bytes
+#define HEARTBEAT_MS          25000UL
+#define SLEEP_TIMEOUT_MS      180000UL
+#define MIN_RECORD_MS         700UL
+#define SILENCE_STOP_MS       850UL
+#define SPEECH_PEAK_THRESHOLD 900
 
 static const i2s_port_t I2S_PORT = I2S_NUM_0;
 
@@ -109,6 +111,7 @@ enum RobotMood {
 };
 
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
+WiFiClientSecure sharedTlsClient;
 
 RobotMood currentMood = MOOD_IDLE;
 String currentSessionId = "";
@@ -368,28 +371,41 @@ size_t recordWavFromMic() {
   }
 
   unsigned long startedMs = millis();
-  // Hold touch OR tap again to stop early after 400ms
+  unsigned long lastSpeechMs = startedMs;
+  bool heardSpeech = false;
+
+  // Stops on: second touch tap, 850ms silence after speech, or 4s max limit
   while (pcmBytesWritten + (chunkSamples * 2) <= MAX_PCM_BYTES) {
-    if (i2s_read(I2S_PORT, raw32, sizeof(raw32), &bytesRead, pdMS_TO_TICKS(200)) == ESP_OK && bytesRead > 0) {
+    if (i2s_read(I2S_PORT, raw32, sizeof(raw32), &bytesRead, pdMS_TO_TICKS(120)) == ESP_OK && bytesRead > 0) {
       size_t sampleCount = bytesRead / sizeof(int32_t);
       int16_t *out16 = (int16_t *)(wavBuffer + WAV_HEADER_SIZE + pcmBytesWritten);
+      int32_t blockPeak = 0;
 
       for (size_t i = 0; i < sampleCount; i++) {
         // INMP441 sends 24-bit signed audio MSB-aligned inside 32-bit word
         int32_t scaled = raw32[i] >> 14;
         if (scaled > 32767) scaled = 32767;
         if (scaled < -32768) scaled = -32768;
+        int32_t absVal = scaled < 0 ? -scaled : scaled;
+        if (absVal > blockPeak) blockPeak = absVal;
         out16[i] = (int16_t)scaled;
       }
       pcmBytesWritten += sampleCount * sizeof(int16_t);
+
+      if (blockPeak >= SPEECH_PEAK_THRESHOLD) {
+        heardSpeech = true;
+        lastSpeechMs = millis();
+      }
     }
 
     updateOledAnimation();
 
     unsigned long elapsed = millis() - startedMs;
     if (elapsed > 450 && digitalRead(TOUCH_PIN) == HIGH) {
-      // Touch tap while listening stops recording early
-      delay(150);
+      delay(40);
+      break;
+    }
+    if (heardSpeech && elapsed >= MIN_RECORD_MS && (millis() - lastSpeechMs >= SILENCE_STOP_MS)) {
       break;
     }
   }
@@ -403,21 +419,64 @@ size_t recordWavFromMic() {
 }
 
 // ============================================================================
-// 8. Cloud Status Updates & Voice Pipeline Request
+// 8. Persistent TLS Connection, Status Updates & Voice Pipeline Request
 // ============================================================================
+void parseBackendHost(String &host, uint16_t &port) {
+  host = String(BACKEND_BASE_URL);
+  port = host.startsWith("http://") ? 80 : 443;
+  host.replace("https://", "");
+  host.replace("http://", "");
+  int slashIdx = host.indexOf('/');
+  if (slashIdx > 0) host = host.substring(0, slashIdx);
+  int colonIdx = host.indexOf(':');
+  if (colonIdx > 0) {
+    port = host.substring(colonIdx + 1).toInt();
+    host = host.substring(0, colonIdx);
+  }
+}
+
+bool ensureBackendTls(String &host) {
+  uint16_t port = 443;
+  parseBackendHost(host, port);
+  if (sharedTlsClient.connected()) {
+    return true;
+  }
+  sharedTlsClient.stop();
+  sharedTlsClient.setInsecure(); // Replace with root CA cert in production for strict TLS pinning
+  sharedTlsClient.setTimeout(35000);
+  return sharedTlsClient.connect(host.c_str(), port);
+}
+
+void warmUpBackend() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  String host;
+  if (!ensureBackendTls(host)) return;
+  sharedTlsClient.printf("GET /api/health HTTP/1.1\r\nHost: %s\r\nConnection: keep-alive\r\n\r\n", host.c_str());
+  unsigned long start = millis();
+  long len = -1;
+  while (sharedTlsClient.connected() && millis() - start < 15000) {
+    String line = sharedTlsClient.readStringUntil('\n');
+    line.trim();
+    if (line.length() == 0) break;
+    String lower = line;
+    lower.toLowerCase();
+    if (lower.startsWith("content-length:")) len = line.substring(15).toInt();
+  }
+  while (len > 0 && (sharedTlsClient.available() || sharedTlsClient.connected())) {
+    if (sharedTlsClient.available()) {
+      sharedTlsClient.read();
+      len--;
+    } else {
+      delay(2);
+    }
+  }
+}
+
 void reportRobotState(const char *stateName, const char *moodName = nullptr) {
   if (WiFi.status() != WL_CONNECTED) return;
 
-  WiFiClientSecure client;
-  client.setInsecure(); // For production, replace with root CA certificate
-  HTTPClient http;
-
-  String url = String(BACKEND_BASE_URL) + "/api/robot/status-update";
-  if (!http.begin(client, url)) return;
-
-  http.setTimeout(5000);
-  http.addHeader("Content-Type", "application/json");
-  http.addHeader("X-Device-Token", DEVICE_AUTH_TOKEN);
+  String host;
+  if (!ensureBackendTls(host)) return;
 
   JsonDocument doc;
   doc["device_id"] = DEVICE_ID;
@@ -432,32 +491,42 @@ void reportRobotState(const char *stateName, const char *moodName = nullptr) {
 
   String body;
   serializeJson(doc, body);
-  http.POST(body);
-  http.end();
+
+  sharedTlsClient.printf("POST /api/robot/status-update HTTP/1.1\r\n");
+  sharedTlsClient.printf("Host: %s\r\n", host.c_str());
+  sharedTlsClient.printf("X-Device-Token: %s\r\n", DEVICE_AUTH_TOKEN);
+  sharedTlsClient.printf("Content-Type: application/json\r\n");
+  sharedTlsClient.printf("Content-Length: %u\r\n", (unsigned int)body.length());
+  sharedTlsClient.printf("Connection: keep-alive\r\n\r\n");
+  sharedTlsClient.print(body);
+
+  long contentLen = -1;
+  unsigned long start = millis();
+  while (sharedTlsClient.connected() && millis() - start < 4000) {
+    String line = sharedTlsClient.readStringUntil('\n');
+    line.trim();
+    if (line.length() == 0) break;
+    String lower = line;
+    lower.toLowerCase();
+    if (lower.startsWith("content-length:")) contentLen = line.substring(15).toInt();
+  }
+  unsigned long drainStart = millis();
+  while (contentLen > 0 && millis() - drainStart < 1000) {
+    if (sharedTlsClient.available()) {
+      sharedTlsClient.read();
+      contentLen--;
+    } else {
+      delay(1);
+    }
+  }
 }
 
 void sendAudioAndPlayPcmResponse(size_t totalWavBytes) {
   if (WiFi.status() != WL_CONNECTED || totalWavBytes <= WAV_HEADER_SIZE) {
     setMood(MOOD_ERROR);
-    delay(1200);
+    delay(800);
     return;
   }
-
-  WiFiClientSecure client;
-  client.setInsecure(); // Use root CA cert in production for strict TLS pinning
-  client.setTimeout(45);
-
-  HTTPClient http;
-  String url = String(BACKEND_BASE_URL) + "/api/robot/ask";
-  if (!http.begin(client, url)) {
-    setMood(MOOD_ERROR);
-    delay(1200);
-    return;
-  }
-
-  const char *headerKeys[] = {"X-Robot-Mood", "X-Session-Id", "Content-Length"};
-  http.collectHeaders(headerKeys, 3);
-  http.setTimeout(45000);
 
   String boundary = "----AchuEsp32Boundary7MA4YWxk";
   String head = "--" + boundary + "\r\n"
@@ -468,52 +537,34 @@ void sendAudioAndPlayPcmResponse(size_t totalWavBytes) {
     "Content-Disposition: form-data; name=\"audio\"; filename=\"esp32.wav\"\r\n"
     "Content-Type: audio/wav\r\n\r\n";
   String tail = "\r\n--" + boundary + "--\r\n";
-
   uint32_t totalLen = head.length() + totalWavBytes + tail.length();
 
-  // Stream multipart POST over TLS without duplicating the 128 KB audio buffer
-  // Note: HTTPClient::sendRequest with a custom WiFiClient write requires WiFiClient directly
-  // or building a compact request via WiFiClientSecure. Let's use WiFiClientSecure directly!
-  http.end();
-
-  String host = String(BACKEND_BASE_URL);
-  host.replace("https://", "");
-  host.replace("http://", "");
-  int slashIdx = host.indexOf('/');
-  if (slashIdx > 0) host = host.substring(0, slashIdx);
-  uint16_t port = 443;
-  int colonIdx = host.indexOf(':');
-  if (colonIdx > 0) {
-    port = host.substring(colonIdx + 1).toInt();
-    host = host.substring(0, colonIdx);
-  }
-
-  if (!client.connect(host.c_str(), port)) {
+  String host;
+  if (!ensureBackendTls(host)) {
     Serial.println("[NET] TLS connection failed");
     setMood(MOOD_ERROR);
     reportRobotState("error", "ERROR");
-    delay(1200);
+    delay(800);
     return;
   }
 
-  client.printf("POST /api/robot/ask HTTP/1.1\r\n");
-  client.printf("Host: %s\r\n", host.c_str());
-  client.printf("X-Device-Token: %s\r\n", DEVICE_AUTH_TOKEN);
-  client.printf("Content-Type: multipart/form-data; boundary=%s\r\n", boundary.c_str());
-  client.printf("Content-Length: %lu\r\n", (unsigned long)totalLen);
-  client.printf("Connection: close\r\n\r\n");
+  sharedTlsClient.printf("POST /api/robot/ask HTTP/1.1\r\n");
+  sharedTlsClient.printf("Host: %s\r\n", host.c_str());
+  sharedTlsClient.printf("X-Device-Token: %s\r\n", DEVICE_AUTH_TOKEN);
+  sharedTlsClient.printf("Content-Type: multipart/form-data; boundary=%s\r\n", boundary.c_str());
+  sharedTlsClient.printf("Content-Length: %lu\r\n", (unsigned long)totalLen);
+  sharedTlsClient.printf("Connection: keep-alive\r\n\r\n");
 
-  client.print(head);
+  sharedTlsClient.print(head);
   size_t sent = 0;
   while (sent < totalWavBytes) {
-    size_t chunk = min((size_t)2048, totalWavBytes - sent);
-    client.write(wavBuffer + sent, chunk);
+    size_t chunk = min((size_t)4096, totalWavBytes - sent);
+    sharedTlsClient.write(wavBuffer + sent, chunk);
     sent += chunk;
   }
-  client.print(tail);
+  sharedTlsClient.print(tail);
 
-  // Parse HTTP response status & headers
-  String statusLine = client.readStringUntil('\n');
+  String statusLine = sharedTlsClient.readStringUntil('\n');
   statusLine.trim();
   int httpCode = 0;
   int firstSpace = statusLine.indexOf(' ');
@@ -523,10 +574,10 @@ void sendAudioAndPlayPcmResponse(size_t totalWavBytes) {
 
   long contentLength = -1;
   String serverMood = "SPEAKING";
-  while (client.connected()) {
-    String line = client.readStringUntil('\n');
+  while (sharedTlsClient.connected()) {
+    String line = sharedTlsClient.readStringUntil('\n');
     line.trim();
-    if (line.length() == 0) break; // End of headers
+    if (line.length() == 0) break;
 
     String lower = line;
     lower.toLowerCase();
@@ -543,38 +594,36 @@ void sendAudioAndPlayPcmResponse(size_t totalWavBytes) {
 
   if (httpCode != 200) {
     Serial.printf("[API] /api/robot/ask returned HTTP %d\n", httpCode);
-    client.stop();
+    sharedTlsClient.stop();
     setMood(MOOD_ERROR);
     reportRobotState("error", "ERROR");
-    delay(1500);
+    delay(1000);
     return;
   }
 
-  // Stream raw 16kHz mono s16le PCM directly into MAX98357A I2S TX
   if (!initI2SSpeakerTX()) {
-    client.stop();
+    sharedTlsClient.stop();
     setMood(MOOD_ERROR);
     return;
   }
 
   setMood(parseMoodHeader(serverMood));
 
-  uint8_t pcmChunk[1024];
+  uint8_t pcmChunk[2048];
   long bytesRemaining = contentLength;
   unsigned long lastDataMs = millis();
 
-  while (client.connected() || client.available() > 0) {
+  while (sharedTlsClient.connected() || sharedTlsClient.available() > 0) {
     if (bytesRemaining == 0) break;
 
-    int avail = client.available();
+    int avail = sharedTlsClient.available();
     if (avail > 0) {
       int toRead = min(avail, (int)sizeof(pcmChunk));
       if (bytesRemaining > 0 && toRead > bytesRemaining) {
         toRead = (int)bytesRemaining;
       }
-      int readLen = client.read(pcmChunk, toRead);
+      int readLen = sharedTlsClient.read(pcmChunk, toRead);
       if (readLen > 0) {
-        // Ensure 2-byte sample alignment across chunk boundary if odd
         size_t bytesWritten = 0;
         i2s_write(I2S_PORT, pcmChunk, readLen, &bytesWritten, portMAX_DELAY);
         if (bytesRemaining > 0) bytesRemaining -= readLen;
@@ -583,17 +632,18 @@ void sendAudioAndPlayPcmResponse(size_t totalWavBytes) {
       updateOledAnimation();
     } else {
       if (millis() - lastDataMs > 4000) break;
-      delay(2);
+      delay(1);
     }
   }
 
-  // Flush trailing silence before shutting down TX
   uint8_t silence[512] = {0};
   size_t written = 0;
   i2s_write(I2S_PORT, silence, sizeof(silence), &written, pdMS_TO_TICKS(100));
-  delay(80);
+  delay(60);
   uninstallI2S();
-  client.stop();
+  if (bytesRemaining > 0) {
+    sharedTlsClient.stop();
+  }
 }
 
 // ============================================================================
@@ -601,11 +651,12 @@ void sendAudioAndPlayPcmResponse(size_t totalWavBytes) {
 // ============================================================================
 void connectWiFi() {
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false); // Keep Wi-Fi radio awake for low-latency TLS & PCM audio
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.print("[WIFI] Connecting");
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
-    delay(250);
+    delay(200);
     Serial.print(".");
   }
   Serial.println();
@@ -637,6 +688,7 @@ void setup() {
 
   currentSessionId = String(DEVICE_ID) + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
   connectWiFi();
+  warmUpBackend();
 
   lastActivityMs = millis();
   setMood(MOOD_IDLE);
@@ -669,15 +721,13 @@ void loop() {
       return;
     }
 
-    // Short tap starts listening -> cloud AI -> speaker playback
+    // Short tap: immediate local listening -> cloud ask (server updates thinking/speaking)
     lastActivityMs = millis();
     setMood(MOOD_LISTENING);
-    reportRobotState("listening", "LISTENING");
 
     size_t wavBytes = recordWavFromMic();
     if (wavBytes > WAV_HEADER_SIZE) {
       setMood(MOOD_THINKING);
-      reportRobotState("thinking", "THINKING");
       sendAudioAndPlayPcmResponse(wavBytes);
     }
 

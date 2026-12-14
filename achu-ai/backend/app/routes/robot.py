@@ -21,7 +21,9 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database.database import get_db
 from app.database.models import ConversationSession, DeviceStatus, Message
-from app.routes.health import get_uptime_seconds
+from app.routes.conversations import get_analytics
+from app.routes.health import get_uptime_seconds, health_check
+from app.routes.settings import get_runtime_settings
 from app.security.authentication import apply_rate_limit, require_dashboard_auth, require_device_auth
 from app.services.ai_chat import generate_ai_reply
 from app.services.audio_converter import validate_wav_audio
@@ -540,3 +542,18 @@ async def robot_events_stream(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.get("/dashboard/bootstrap")
+def dashboard_bootstrap(
+    device_id: Optional[str] = Query(default=None),
+    _dash: None = Depends(require_dashboard_auth),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Return health, robot status, analytics, and settings in a single low-latency request."""
+    return {
+        "health": health_check(db=db),
+        "robot_status": get_robot_status(device_id=device_id, db=db),
+        "analytics": get_analytics(db=db),
+        "settings": get_runtime_settings(db=db),
+    }

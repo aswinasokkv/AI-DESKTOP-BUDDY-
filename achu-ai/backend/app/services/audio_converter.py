@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import wave
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Optional
 
 from fastapi import HTTPException, status
@@ -26,6 +27,7 @@ class WavMetadata:
     duration_seconds: float
 
 
+@lru_cache(maxsize=1)
 def resolve_ffmpeg_binary() -> Optional[str]:
     """Locate FFmpeg binary via FFMPEG_PATH, system PATH, or imageio-ffmpeg fallback."""
     settings = get_settings()
