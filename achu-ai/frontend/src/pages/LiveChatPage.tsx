@@ -9,6 +9,7 @@ import {
   User,
   Volume2,
 } from "lucide-react";
+import { AnimatedIcon } from "../components/AnimatedIcon";
 import { AnimatedText } from "../components/AnimatedText";
 import { useSectionMotion } from "../hooks/useSectionMotion";
 import { useWavRecorder } from "../hooks/useWavRecorder";
@@ -299,7 +300,7 @@ export function LiveChatPage({
           ) : messages.length === 0 ? (
             <div className="afterglow-card flex h-full flex-col items-center justify-center rounded-2xl p-6 text-center">
               <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-purple-300/25 bg-purple-400/15 text-[#DFC5FE]">
-                <Bot className="h-5 w-5" />
+                <AnimatedIcon icon={Bot} mode="float" className="h-5 w-5" />
               </span>
               <h3 className="font-display text-base font-semibold text-white">
                 Start talking with Ultron
@@ -396,7 +397,7 @@ export function LiveChatPage({
                   <span className="font-mono">{recorder.durationSec.toFixed(1)}s</span>
                 </>
               ) : (
-                <Mic className="h-4 w-4 text-[#DFC5FE]" />
+                <AnimatedIcon icon={Mic} mode="pulse" className="h-4 w-4 text-[#DFC5FE]" />
               )}
             </button>
 

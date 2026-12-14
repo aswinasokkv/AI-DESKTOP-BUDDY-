@@ -18,6 +18,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { AnimatedIcon } from "../components/AnimatedIcon";
 import { AnimatedText } from "../components/AnimatedText";
 import { RobotOledPreview } from "../components/RobotOledPreview";
 import { useSectionMotion } from "../hooks/useSectionMotion";
@@ -58,7 +59,7 @@ export function OverviewPage({
   onNavigate,
 }: OverviewPageProps) {
   const pageRef = useRef<HTMLDivElement | null>(null);
-  useSectionMotion(pageRef, [loading]);
+  useSectionMotion(pageRef, !(loading && !robotStatus));
 
   const [watchlistFilter, setWatchlistFilter] = useState<"all" | "active" | "offline">("all");
   const [chartSeries, setChartSeries] = useState<"both" | "voice" | "text">("both");
@@ -219,7 +220,7 @@ export function OverviewPage({
                 onClick={onRefresh}
                 className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-3 py-1 font-mono text-[11px] text-zinc-300 transition hover:border-purple-300/35 hover:text-white"
               >
-                <RefreshCw className="h-3 w-3" />
+                <RefreshCw className="h-3 w-3 hud-icon-spin" />
                 <span>Sync</span>
               </button>
             </div>
@@ -391,9 +392,7 @@ export function OverviewPage({
                 icon: Database,
                 target: "history" as DashboardSection,
               },
-            ].map((tile) => {
-              const Icon = tile.icon;
-              return (
+            ].map((tile) => (
                 <button
                   key={tile.code}
                   type="button"
@@ -414,23 +413,22 @@ export function OverviewPage({
                   </div>
                   <div className="mt-4 flex items-center justify-between text-[11px] text-zinc-400">
                     <span className="inline-flex items-center gap-1.5 font-medium text-zinc-200">
-                      <Icon className="h-3.5 w-3.5 text-[#C4A7E7]" />
+                      <AnimatedIcon icon={tile.icon} mode="float" className="h-3.5 w-3.5 text-[#C4A7E7]" />
                       {tile.code}
                     </span>
                     <span className="text-zinc-500">{tile.unit}</span>
                   </div>
                 </button>
-              );
-            })}
+            ))}
           </div>
 
           <div className="mt-4 flex items-center justify-between text-[11px] text-zinc-400">
             <span className="inline-flex items-center gap-1.5">
-              <Cpu className="h-3.5 w-3.5 text-zinc-400" />
+              <AnimatedIcon icon={Cpu} mode="pulse" className="h-3.5 w-3.5 text-[#C4A7E7]" />
               <span>INMP441 + MAX98357A</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <Globe className="h-3.5 w-3.5 text-zinc-400" />
+              <AnimatedIcon icon={Globe} mode="spin" className="h-3.5 w-3.5 text-[#C4A7E7]" />
               <span>EN / ML</span>
             </span>
           </div>

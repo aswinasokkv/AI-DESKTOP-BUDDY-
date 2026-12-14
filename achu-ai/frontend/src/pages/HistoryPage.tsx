@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Clock, MessageSquare, Search, Trash2, User } from "lucide-react";
+import { AnimatedIcon } from "../components/AnimatedIcon";
 import { AnimatedText } from "../components/AnimatedText";
 import { useSectionMotion } from "../hooks/useSectionMotion";
 import { api } from "../services/api";
@@ -179,7 +180,7 @@ export function HistoryPage({ onOpenInChat, onActivityChanged }: HistoryPageProp
             </div>
           ) : !detail ? (
             <div className="flex flex-1 flex-col items-center justify-center p-4 text-center">
-              <Clock className="mb-2.5 h-7 w-7 text-[#C4A7E7]/75" />
+              <AnimatedIcon icon={Clock} mode="float" className="mb-2.5 h-7 w-7 text-[#C4A7E7]/85" />
               <p className="text-sm font-medium text-white">Select a conversation</p>
               <p className="mt-1 max-w-sm text-xs text-zinc-400">
                 Inspect saved questions, AI responses, timestamps, and per-turn processing latency.

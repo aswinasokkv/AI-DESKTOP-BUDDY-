@@ -29,15 +29,20 @@ export function AnimatedText({
     () => {
       const mm = gsap.matchMedia();
       mm.add("(prefers-reduced-motion: no-preference)", () => {
-        gsap.from(".gsap-token", {
-          autoAlpha: 0,
-          y: mode === "chars" ? 10 : 14,
-          duration: 0.45,
-          delay,
-          stagger: stagger ?? (mode === "chars" ? 0.018 : 0.045),
-          ease: "power3.out",
-          clearProps: "transform",
-        });
+        gsap.fromTo(
+          ".gsap-token",
+          { opacity: 0, y: mode === "chars" ? 8 : 10 },
+          {
+            opacity: 1,
+            y: 0,
+            duration: 0.38,
+            delay,
+            stagger: stagger ?? (mode === "chars" ? 0.015 : 0.035),
+            ease: "power2.out",
+            overwrite: "auto",
+            clearProps: "opacity,transform",
+          },
+        );
       });
     },
     { scope: rootRef, dependencies: [text, mode, delay, stagger], revertOnUpdate: true },

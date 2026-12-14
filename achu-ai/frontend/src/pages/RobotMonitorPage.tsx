@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { Cpu, HeartPulse, Mic, Radio, RefreshCw, Volume2, Wifi } from "lucide-react";
+import { AnimatedIcon } from "../components/AnimatedIcon";
 import { AnimatedText } from "../components/AnimatedText";
 import { RobotOledPreview } from "../components/RobotOledPreview";
 import { useSectionMotion } from "../hooks/useSectionMotion";
@@ -44,7 +45,7 @@ export function RobotMonitorPage({ robotStatus, onRefresh }: RobotMonitorPagePro
           </p>
         </div>
         <button type="button" onClick={onRefresh} className="btn-secondary text-xs">
-          <RefreshCw className="h-3.5 w-3.5" />
+          <AnimatedIcon icon={RefreshCw} mode="spin" className="h-3.5 w-3.5" />
           <span>Refresh</span>
         </button>
       </div>
@@ -54,7 +55,7 @@ export function RobotMonitorPage({ robotStatus, onRefresh }: RobotMonitorPagePro
         <div className="hud-card glass-panel space-y-4 p-5 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
             <div className="flex items-center gap-2.5">
-              <Radio className={`h-4 w-4 ${robot?.online ? "text-emerald-400" : "text-zinc-500"}`} />
+              <AnimatedIcon icon={Radio} mode={robot?.online ? "pulse" : "float"} className={`h-4 w-4 ${robot?.online ? "text-emerald-400" : "text-zinc-500"}`} />
               <span className="text-sm font-medium text-white">
                 {robot?.device_id || "ultron-esp32-01"}
               </span>

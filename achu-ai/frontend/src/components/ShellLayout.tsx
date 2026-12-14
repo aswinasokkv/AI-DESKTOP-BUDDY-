@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import gsap from "gsap";
+import { useGSAP } from "@gsap/react";
 import {
   AudioWaveform,
   Bot,
@@ -11,7 +13,10 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react";
+import { AnimatedIcon } from "./AnimatedIcon";
 import type { DashboardSection, HealthResponse, RobotStatusResponse } from "../types";
+
+gsap.registerPlugin(useGSAP);
 
 interface ShellLayoutProps {
   activeSection: DashboardSection;
@@ -46,9 +51,68 @@ export function ShellLayout({
   robotStatus,
   children,
 }: ShellLayoutProps) {
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const [quickQuery, setQuickQuery] = useState("");
   const serverOnline = health?.status === "ok" || health?.status === "degraded";
   const robotOnline = robotStatus?.robot.online ?? false;
+
+  const { contextSafe } = useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        gsap.to(".aura-orb-1", {
+          x: 42,
+          y: 26,
+          scale: 1.08,
+          duration: 11,
+          repeat: -1,
+          yoyo: true,
+          ease: "sine.inOut",
+        });
+        gsap.to(".aura-orb-2", {
+          x: -36,
+          y: -28,
+          scale: 1.12,
+          duration: 13,
+          repeat: -1,
+          yoyo: true,
+          ease: "sine.inOut",
+        });
+        gsap.to(".aura-orb-3", {
+          x: 24,
+          y: -20,
+          duration: 9,
+          repeat: -1,
+          yoyo: true,
+          ease: "sine.inOut",
+        });
+      });
+    },
+    { scope: shellRef },
+  );
+
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        gsap.fromTo(
+          ".active-nav-icon",
+          { scale: 0.78, rotate: -10 },
+          { scale: 1, rotate: 0, duration: 0.42, ease: "back.out(2.2)", clearProps: "transform" },
+        );
+      });
+    },
+    { scope: shellRef, dependencies: [activeSection] },
+  );
+
+  const animateNavIconHover = contextSafe((el: HTMLElement | null) => {
+    if (!el) return;
+    gsap.fromTo(
+      el,
+      { scale: 1, rotate: 0 },
+      { scale: 1.18, rotate: -6, duration: 0.2, yoyo: true, repeat: 1, ease: "power2.out" },
+    );
+  });
 
   const handleQuickAsk = (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,10 +125,17 @@ export function ShellLayout({
   };
 
   return (
-    <div className="bento-canvas min-h-screen text-zinc-100 sm:p-4 lg:p-6">
-      {/* Main Framed Obsidian Shell (Helios x Iconsax Aesthetic) */}
-      <div className="mx-auto flex min-h-screen max-w-[1360px] flex-col gap-4 pb-24 sm:min-h-[calc(100vh-2rem)] sm:flex-row sm:gap-5 sm:pb-0 lg:min-h-[calc(100vh-3rem)]">
-        {/* Compact Floating Pill Rail (md -> lg) & Expanded Helios/Iconsax Sidebar (xl+) */}
+    <div ref={shellRef} className="bento-canvas relative min-h-screen overflow-x-hidden text-zinc-100 sm:p-4 lg:p-6">
+      {/* Ambient Drifting Aurora Orbs Behind Frosted Transparent Glass Layers */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden">
+        <div className="aura-orb-1 absolute -left-24 top-10 h-[380px] w-[380px] rounded-full bg-purple-600/25 blur-[110px]" />
+        <div className="aura-orb-2 absolute right-8 top-1/4 h-[420px] w-[420px] rounded-full bg-indigo-500/20 blur-[120px]" />
+        <div className="aura-orb-3 absolute bottom-8 left-1/3 h-[340px] w-[340px] rounded-full bg-fuchsia-500/20 blur-[110px]" />
+      </div>
+
+      {/* Main Framed Obsidian Glass Shell */}
+      <div className="relative z-10 mx-auto flex min-h-screen max-w-[1360px] flex-col gap-4 pb-24 sm:min-h-[calc(100vh-2rem)] sm:flex-row sm:gap-5 sm:pb-0 lg:min-h-[calc(100vh-3rem)]">
+        {/* Compact Glass Rail (sm-lg) & Expanded Sidebar (xl+) */}
         <aside className="hidden sm:flex sm:w-[70px] sm:shrink-0 xl:w-[228px]">
           <div className="glass-panel sticky top-6 flex h-[calc(100vh-3rem)] w-full flex-col justify-between px-2.5 py-5 xl:px-4">
             <div>
@@ -74,8 +145,8 @@ export function ShellLayout({
                 onClick={() => onSelectSection("overview")}
                 className="mb-7 flex w-full items-center justify-center gap-2.5 px-1 text-left focus:outline-none xl:justify-start"
               >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-purple-300/25 bg-purple-400/15 text-purple-200 shadow-[0_0_20px_-6px_rgba(192,132,252,0.7)]">
-                  <Bot className="h-4 w-4" />
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-purple-200/25 bg-purple-400/20 text-[#E4CEFF] shadow-[0_0_24px_-4px_rgba(192,132,252,0.75)] backdrop-blur-md">
+                  <AnimatedIcon icon={Bot} mode="float" className="h-4 w-4" />
                 </span>
                 <span className="hidden font-display text-base font-semibold tracking-tight text-white xl:inline">
                   Ultron AI
@@ -92,20 +163,25 @@ export function ShellLayout({
                       key={item.id}
                       type="button"
                       title={item.label}
+                      onMouseEnter={(e) =>
+                        animateNavIconHover(e.currentTarget.querySelector(".nav-svg-icon"))
+                      }
                       onClick={() => onSelectSection(item.id)}
                       aria-current={active ? "page" : undefined}
                       className={`group relative flex w-full items-center justify-center gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition-all duration-200 focus:outline-none xl:justify-start ${
                         active
-                          ? "nav-pill-active border border-purple-300/25 text-white"
-                          : "border border-transparent text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
+                          ? "nav-pill-active border border-purple-200/30 text-white"
+                          : "border border-transparent text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
                       }`}
                     >
                       {active && (
-                        <span className="absolute -left-2.5 top-1/2 hidden h-5 w-[3px] -translate-y-1/2 rounded-full bg-purple-300 shadow-[0_0_12px_#d8b4fe] sm:block xl:-left-4" />
+                        <span className="absolute -left-2.5 top-1/2 hidden h-5 w-[3px] -translate-y-1/2 rounded-full bg-[#E9D5FF] shadow-[0_0_14px_#d8b4fe] sm:block xl:-left-4" />
                       )}
                       <Icon
-                        className={`h-[18px] w-[18px] shrink-0 transition-transform duration-200 group-hover:scale-105 ${
-                          active ? "text-purple-200" : "text-zinc-400 group-hover:text-zinc-200"
+                        className={`nav-svg-icon h-[18px] w-[18px] shrink-0 ${
+                          active
+                            ? "active-nav-icon text-[#E9D5FF]"
+                            : "text-zinc-400 group-hover:text-zinc-100"
                         }`}
                       />
                       <span className="hidden truncate xl:inline">{item.label}</span>
@@ -116,31 +192,36 @@ export function ShellLayout({
             </div>
 
             {/* Bottom Divider + Settings / Hardware Link */}
-            <div className="space-y-1.5 border-t border-white/[0.06] pt-4">
+            <div className="space-y-1.5 border-t border-white/[0.08] pt-4">
               <button
                 type="button"
                 title="Settings"
+                onMouseEnter={(e) =>
+                  animateNavIconHover(e.currentTarget.querySelector(".nav-svg-icon"))
+                }
                 onClick={() => onSelectSection("settings")}
                 aria-current={activeSection === "settings" ? "page" : undefined}
                 className={`group relative flex w-full items-center justify-center gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition-all duration-200 focus:outline-none xl:justify-start ${
                   activeSection === "settings"
-                    ? "nav-pill-active border border-purple-300/25 text-white"
-                    : "border border-transparent text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
+                    ? "nav-pill-active border border-purple-200/30 text-white"
+                    : "border border-transparent text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
                 }`}
               >
                 {activeSection === "settings" && (
-                  <span className="absolute -left-2.5 top-1/2 hidden h-5 w-[3px] -translate-y-1/2 rounded-full bg-purple-300 shadow-[0_0_12px_#d8b4fe] sm:block xl:-left-4" />
+                  <span className="absolute -left-2.5 top-1/2 hidden h-5 w-[3px] -translate-y-1/2 rounded-full bg-[#E9D5FF] shadow-[0_0_14px_#d8b4fe] sm:block xl:-left-4" />
                 )}
                 <Settings
-                  className={`h-[18px] w-[18px] shrink-0 ${
-                    activeSection === "settings" ? "text-purple-200" : "text-zinc-400"
+                  className={`nav-svg-icon h-[18px] w-[18px] shrink-0 ${
+                    activeSection === "settings"
+                      ? "active-nav-icon hud-icon-spin text-[#E9D5FF]"
+                      : "text-zinc-400 group-hover:text-zinc-100"
                   }`}
                 />
                 <span className="hidden truncate xl:inline">Settings</span>
               </button>
 
-              <div className="hidden items-center justify-between rounded-2xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[11px] xl:flex">
-                <span className="inline-flex items-center gap-1.5 text-zinc-400">
+              <div className="hidden items-center justify-between rounded-2xl border border-white/[0.09] bg-white/[0.04] px-3 py-2 text-[11px] backdrop-blur-md xl:flex">
+                <span className="inline-flex items-center gap-1.5 text-zinc-300">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
                       serverOnline ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-rose-400"
@@ -148,7 +229,7 @@ export function ShellLayout({
                   />
                   {serverOnline ? "Cloud Ready" : "Offline"}
                 </span>
-                <span className="font-mono text-[10px] text-zinc-500">
+                <span className="font-mono text-[10px] text-zinc-400">
                   {robotOnline ? "ESP32 Live" : "Standby"}
                 </span>
               </div>
@@ -156,54 +237,56 @@ export function ShellLayout({
           </div>
         </aside>
 
-        {/* Right Main Bezel Container */}
+        {/* Right Main Frosted Glass Bezel Container */}
         <div className="obsidian-frame min-w-0 flex-1 p-4 sm:p-6">
-          {/* Top Greeting & Controls Bar (Helios Desktop + Aura Mobile) */}
+          {/* Top Greeting & Controls Bar */}
           <header className="mb-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              {/* Left Greeting / Identity */}
               <div className="min-w-0">
                 <div className="flex items-center gap-2 sm:hidden">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-xl border border-purple-300/25 bg-purple-400/15 text-purple-200">
-                    <Bot className="h-3.5 w-3.5" />
+                  <span className="flex h-7 w-7 items-center justify-center rounded-xl border border-purple-200/25 bg-purple-400/20 text-[#E4CEFF]">
+                    <AnimatedIcon icon={Bot} mode="float" className="h-3.5 w-3.5" />
                   </span>
                   <span className="font-display text-sm font-semibold text-white">Ultron AI</span>
                 </div>
                 <h1 className="mt-1 font-display text-xl font-semibold tracking-tight text-white sm:mt-0 sm:text-2xl">
-                  Welcome, <span className="text-[#C4A7E7]">Commander</span>
+                  Welcome, <span className="text-[#DFC5FE]">Commander</span>
                 </h1>
                 <p className="text-xs text-zinc-400 sm:text-sm">
                   ESP32-C3 voice assistant telemetry & neural cloud controls.
                 </p>
               </div>
 
-              {/* Right Circular Status & Profile Controls */}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => onSelectSection("monitor")}
                   aria-label="Robot telemetry status"
                   title={robotOnline ? "Robot Connected" : "Robot Standby"}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full border transition ${
+                  className={`flex h-9 w-9 items-center justify-center rounded-full border backdrop-blur-xl transition ${
                     robotOnline
-                      ? "border-emerald-400/35 bg-emerald-500/10 text-emerald-300"
-                      : "border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:text-white"
+                      ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
+                      : "border-white/[0.1] bg-white/[0.05] text-zinc-300 hover:border-purple-300/35 hover:text-white"
                   }`}
                 >
-                  {robotOnline ? <Wifi className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}
+                  <AnimatedIcon
+                    icon={robotOnline ? Wifi : WifiOff}
+                    mode={robotOnline ? "pulse" : "float"}
+                    className="h-4 w-4"
+                  />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onSelectSection("settings")}
                   aria-label="Open settings"
-                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.03] text-zinc-400 transition hover:border-purple-300/30 hover:text-white"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.05] text-zinc-300 backdrop-blur-xl transition hover:border-purple-300/35 hover:text-white"
                 >
-                  <Settings className="h-4 w-4" />
+                  <AnimatedIcon icon={Settings} mode="spin" className="h-4 w-4" />
                 </button>
 
-                <div className="hidden items-center gap-2.5 rounded-full border border-white/[0.08] bg-white/[0.03] py-1 pl-1.5 pr-3 sm:flex">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-[#DFC5FE] to-[#9333EA] text-xs font-bold text-[#0B0A10]">
+                <div className="hidden items-center gap-2.5 rounded-full border border-white/[0.1] bg-white/[0.05] py-1 pl-1.5 pr-3 backdrop-blur-xl sm:flex">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-[#E4CEFF] to-[#A855F7] text-xs font-bold text-[#0B0A10]">
                     U
                   </span>
                   <div className="leading-tight">
@@ -218,7 +301,7 @@ export function ShellLayout({
               </div>
             </div>
 
-            {/* Sub-header Pill Tabs + Prompt Bar (Helios & Aura Mobile Exact Pattern) */}
+            {/* Sub-header Glass Pill Tabs + Prompt Bar */}
             <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
               <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 md:pb-0">
                 {ALL_NAV.map((tab) => {
@@ -230,8 +313,8 @@ export function ShellLayout({
                       onClick={() => onSelectSection(tab.id)}
                       className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-200 ${
                         active
-                          ? "bg-[#DFC5FE] text-[#0B0A10] shadow-[0_4px_18px_-4px_rgba(223,197,254,0.5)]"
-                          : "border border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:text-white"
+                          ? "bg-[#E4CEFF] text-[#0B0A10] shadow-[0_6px_22px_-4px_rgba(223,197,254,0.55)]"
+                          : "border border-white/[0.1] bg-white/[0.04] text-zinc-300 backdrop-blur-lg hover:border-white/20 hover:bg-white/[0.08] hover:text-white"
                       }`}
                     >
                       {tab.label}
@@ -241,13 +324,15 @@ export function ShellLayout({
               </div>
 
               <form onSubmit={handleQuickAsk} className="relative w-full md:w-72">
-                <Mic className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-purple-300/80" />
+                <span className="pointer-events-none absolute left-3.5 top-2.5 text-[#DFC5FE]">
+                  <AnimatedIcon icon={Mic} mode="pulse" className="h-4 w-4" />
+                </span>
                 <input
                   type="text"
                   value={quickQuery}
                   onChange={(e) => setQuickQuery(e.target.value)}
                   placeholder="Ask Ultron anything..."
-                  className="w-full rounded-full border border-white/[0.08] bg-white/[0.03] py-2 pl-10 pr-4 text-xs text-zinc-100 placeholder-zinc-400 transition focus:border-purple-300/40 focus:bg-[#13111C] focus:outline-none"
+                  className="w-full rounded-full border border-white/[0.11] bg-white/[0.05] py-2 pl-10 pr-4 text-xs text-zinc-100 placeholder-zinc-400 backdrop-blur-xl transition focus:border-purple-300/45 focus:bg-white/[0.08] focus:outline-none"
                 />
               </form>
             </div>
@@ -257,10 +342,10 @@ export function ShellLayout({
         </div>
       </div>
 
-      {/* Aura Mobile Bottom Pill Dock (Phones < 640px) */}
+      {/* Aura Mobile Bottom Glass Dock */}
       <nav
         aria-label="Mobile Navigation"
-        className="fixed inset-x-3 bottom-3 z-40 grid grid-cols-6 gap-1 rounded-[22px] border border-white/[0.1] bg-[#0D0C14]/90 p-1.5 shadow-[0_14px_40px_-8px_rgba(0,0,0,0.95)] backdrop-blur-2xl sm:hidden"
+        className="fixed inset-x-3 bottom-3 z-40 grid grid-cols-6 gap-1 rounded-[22px] border border-white/[0.14] bg-[#100D1B]/70 p-1.5 shadow-[0_14px_40px_-8px_rgba(0,0,0,0.9)] backdrop-blur-2xl sm:hidden"
       >
         {ALL_NAV.map((item) => {
           const Icon = item.icon;
@@ -273,11 +358,11 @@ export function ShellLayout({
               aria-current={active ? "page" : undefined}
               className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[10px] font-medium transition-all duration-200 ${
                 active
-                  ? "bg-[#DFC5FE]/15 text-[#DFC5FE] shadow-[inset_0_0_0_1px_rgba(223,197,254,0.28)]"
+                  ? "bg-[#DFC5FE]/20 text-[#E9D5FF] shadow-[inset_0_0_0_1px_rgba(223,197,254,0.32)]"
                   : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className={`h-4 w-4 ${active ? "active-nav-icon" : ""}`} />
               <span className="truncate">{item.shortLabel}</span>
             </button>
           );

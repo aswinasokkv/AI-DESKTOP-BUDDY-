@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { FileAudio, Mic, Play, Sparkles, Square, Upload, Volume2 } from "lucide-react";
+import { AnimatedIcon } from "../components/AnimatedIcon";
 import { AnimatedText } from "../components/AnimatedText";
 import { useSectionMotion } from "../hooks/useSectionMotion";
 import { useWavRecorder } from "../hooks/useWavRecorder";
@@ -259,7 +260,7 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
                 </>
               ) : (
                 <>
-                  <Mic className="h-4 w-4" />
+                  <AnimatedIcon icon={Mic} mode="pulse" className="h-4 w-4" />
                   <span>Record Mic</span>
                 </>
               )}
@@ -316,7 +317,7 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
               onClick={() => void handleRunFullPipeline()}
               className="btn-primary"
             >
-              <Sparkles className="h-4 w-4" />
+              <AnimatedIcon icon={Sparkles} mode="tilt" className="h-4 w-4" />
               <span>
                 {busyStep === "pipeline" ? "Running Pipeline..." : "Run Voice Pipeline"}
               </span>
@@ -442,7 +443,7 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
               onClick={() => void handleSynthesizeSpeech()}
               className="btn-primary"
             >
-              <Volume2 className="h-4 w-4" />
+              <AnimatedIcon icon={Volume2} mode="pulse" className="h-4 w-4" />
               <span>{busyStep === "tts" ? "Generating..." : "Generate Speech"}</span>
             </button>
           </div>

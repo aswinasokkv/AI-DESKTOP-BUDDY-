@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, KeyRound, Save, ShieldCheck } from "lucide-react";
+import { AnimatedIcon } from "../components/AnimatedIcon";
 import { AnimatedText } from "../components/AnimatedText";
 import { useSectionMotion } from "../hooks/useSectionMotion";
 import { api } from "../services/api";
@@ -245,7 +246,7 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
           <div className="glass-subpanel space-y-2 p-3.5">
             <div className="flex items-center justify-between text-xs">
               <span className="inline-flex items-center gap-1.5 font-medium text-zinc-200">
-                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                <AnimatedIcon icon={ShieldCheck} mode="pulse" className="h-4 w-4 text-emerald-400" />
                 <span>AI Provider Key Status</span>
               </span>
               <span
