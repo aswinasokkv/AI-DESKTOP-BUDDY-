@@ -1,5 +1,17 @@
 import { useRef, useState } from "react";
-import { FileAudio, Mic, Play, Sparkles, Square, Upload, Volume2 } from "lucide-react";
+import {
+  AudioWaveform,
+  FileAudio,
+  Mic,
+  Play,
+  Sparkles,
+  Square,
+  Upload,
+  Volume2,
+} from "lucide-react";
+import { AnimatedText } from "../components/AnimatedText";
+import { HudIconBadge } from "../components/HudIconBadge";
+import { useSectionMotion } from "../hooks/useSectionMotion";
 import { useWavRecorder } from "../hooks/useWavRecorder";
 import { api } from "../services/api";
 import { base64PcmToWavUrl, rawPcmBytesToWavUrl } from "../services/audioUtils";
@@ -13,22 +25,22 @@ interface VoiceLabPageProps {
 const SAMPLE_PROMPTS = [
   {
     label: "Excited Greeting",
-    text: "[excited] Hi, I'm Ultron! Ready to chat whenever you are!",
+    text: "[excited] Hi, ready to roll! What are we building today?",
     emotion: "excited",
   },
   {
     label: "Playful Laugh",
-    text: "[playfully] Guess what? [chuckles] My voice just got way more expressive!",
+    text: "[playfully] Guess what? [chuckles] My neural voice modulation is fully dialed in!",
     emotion: "playful",
   },
   {
     label: "Malayalam Warm",
-    text: "[warmly] നമസ്കാരം! ഞാൻ അൾട്രോൺ ആണ്. ഇന്ന് നിങ്ങൾക്ക് എന്ത് സഹായമാണ് വേണ്ടത്?",
+    text: "[warmly] നമസ്കാരം! ഇന്ന് ഞാൻ നിങ്ങൾക്ക് എന്ത് സഹായമാണ് ചെയ്യേണ്ടത്?",
     emotion: "warm",
   },
   {
-    label: "Whisper Secret",
-    text: "[whispers] Everything is quiet on the desk right now. Ready whenever you tap my sensor.",
+    label: "Whisper Mode",
+    text: "[whispers] Everything on the desk is quiet. Standing by for your touch command.",
     emotion: "whisper",
   },
 ];
@@ -49,6 +61,9 @@ const EMOTION_OPTIONS = [
 const AUDIO_TAG_CHIPS = ["[laughs]", "[chuckles]", "[sighs]", "[whispers]", "[excited]", "[curiously]"];
 
 export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProps) {
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  useSectionMotion(pageRef, []);
+
   const recorder = useWavRecorder();
   const [wavBlob, setWavBlob] = useState<Blob | null>(null);
   const [wavLabel, setWavLabel] = useState<string>("");
@@ -65,7 +80,7 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
 
   const [ttsText, setTtsText] = useState<string>(SAMPLE_PROMPTS[0].text);
   const [selectedVoice, setSelectedVoice] = useState<string>(
-    settings?.tts_voice || "JBFqnCBsd6RMkjVDRZzb"
+    settings?.tts_voice || "JBFqnCBsd6RMkjVDRZzb",
   );
   const [selectedEmotion, setSelectedEmotion] = useState<string>("excited");
   const [generatedAudioUrl, setGeneratedAudioUrl] = useState<string | null>(null);
@@ -196,12 +211,23 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold text-white">Voice Lab</h2>
-        <p className="text-sm text-zinc-400">
-          Test WAV speech recognition, bilingual English and Malayalam responses, and 16 kHz mono PCM voice synthesis.
-        </p>
+    <div ref={pageRef} className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <HudIconBadge icon={AudioWaveform} tone="blue" />
+          <div>
+            <p className="hud-kicker">Acoustic & Expressive Studio</p>
+            <AnimatedText
+              text="VOICE SYNTHESIS"
+              as="h2"
+              mode="chars"
+              className="mt-0.5 text-xl font-bold tracking-wider text-white sm:text-2xl"
+            />
+            <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+              Test WAV speech recognition, bilingual English/Malayalam replies, and 16 kHz mono PCM output.
+            </p>
+          </div>
+        </div>
       </div>
 
       {(error || recorder.error) && (
@@ -213,28 +239,35 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Input & Speech Recognition */}
-        <div className="glass-panel space-y-4 p-5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-medium text-white">1. Capture or Upload WAV</h3>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* Acoustic Input & Speech-to-Text */}
+        <div className="hud-card glass-panel space-y-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <HudIconBadge icon={Mic} tone="blue" size="sm" />
+              <h3 className="text-sm font-semibold text-white">01 · Acoustic Input & STT</h3>
+            </div>
             <select
               aria-label="Language hint"
               value={languageHint}
               onChange={(e) => setLanguageHint(e.target.value)}
-              className="rounded-lg border border-white/10 bg-[#1F1F1F] px-2.5 py-1 text-xs text-zinc-200"
+              className="rounded-xl border border-white/10 bg-[#121625] px-2.5 py-1.5 text-xs text-zinc-200 focus:border-violet-400/50 focus:outline-none"
             >
-              <option value="">Auto (English / Malayalam)</option>
+              <option value="">Auto (EN / ML)</option>
               <option value="en">English (en)</option>
               <option value="ml">Malayalam (ml)</option>
             </select>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={() => void handleToggleRecord()}
-              className={recorder.isRecording ? "btn-secondary border-rose-500/60 text-rose-200" : "btn-primary"}
+              className={
+                recorder.isRecording
+                  ? "btn-secondary border-rose-500/60 bg-rose-500/15 text-rose-200"
+                  : "btn-primary"
+              }
             >
               {recorder.isRecording ? (
                 <>
@@ -244,7 +277,7 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
               ) : (
                 <>
                   <Mic className="h-4 w-4" />
-                  <span>Record Browser Mic</span>
+                  <span>Record Mic</span>
                 </>
               )}
             </button>
@@ -266,22 +299,23 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
             </button>
           </div>
 
-          {/* Live Mic Meter */}
           {recorder.isRecording && (
-            <div className="space-y-1">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-[#272727]">
+            <div className="space-y-1.5 rounded-xl border border-blue-500/30 bg-blue-500/10 p-3">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
                 <div
-                  className="h-full bg-blue-500 transition-all duration-100"
+                  className="h-full rounded-full bg-gradient-to-r from-sky-400 to-violet-500 transition-all duration-100"
                   style={{ width: `${Math.round(recorder.audioLevel * 100)}%` }}
                 />
               </div>
-              <p className="font-mono text-[11px] text-blue-300">Capturing 16 kHz mono WAV...</p>
+              <p className="font-mono text-[11px] text-sky-300">
+                Capturing 16 kHz mono WAV buffer...
+              </p>
             </div>
           )}
 
           {wavLabel && (
-            <div className="glass-subpanel flex items-center gap-2 px-3 py-2 text-xs text-zinc-200">
-              <FileAudio className="h-4 w-4 text-blue-400" />
+            <div className="glass-subpanel flex items-center gap-2.5 px-3 py-2.5 text-xs text-zinc-200">
+              <FileAudio className="h-4 w-4 shrink-0 text-blue-400" />
               <span className="truncate font-mono">{wavLabel}</span>
             </div>
           )}
@@ -293,7 +327,7 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
               onClick={() => void handleRunTranscribe()}
               className="btn-secondary"
             >
-              <span>{busyStep === "transcribe" ? "Transcribing..." : "Test STT Only"}</span>
+              <span>{busyStep === "transcribe" ? "Decoding..." : "Decode STT"}</span>
             </button>
             <button
               type="button"
@@ -303,14 +337,14 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
             >
               <Sparkles className="h-4 w-4" />
               <span>
-                {busyStep === "pipeline" ? "Running Full Pipeline..." : "Run Full Voice Pipeline"}
+                {busyStep === "pipeline" ? "Running Pipeline..." : "Run Full Pipeline"}
               </span>
             </button>
           </div>
 
-          <div className="space-y-2 pt-2">
+          <div className="space-y-2 pt-1">
             <label className="block text-xs font-medium text-zinc-400">
-              Recognized Transcript (editable for AI testing)
+              Recognized Transcript (editable)
             </label>
             <textarea
               rows={3}
@@ -319,9 +353,9 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
               placeholder="Speech transcript will appear here..."
               className="input-field resize-none"
             />
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono text-xs text-zinc-400">
-                {timings.stt !== undefined ? `STT: ${timings.stt} ms` : ""}
+                {timings.stt !== undefined ? `STT: ${timings.stt} ms` : "Awaiting audio"}
                 {timings.total !== undefined ? ` · Total: ${timings.total} ms` : ""}
               </span>
               <button
@@ -330,33 +364,36 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
                 onClick={() => void handleTestAiFromTranscript()}
                 className="btn-secondary text-xs"
               >
-                {busyStep === "ai" ? "Generating..." : "Test AI Response"}
+                {busyStep === "ai" ? "Thinking..." : "Send to AI"}
               </button>
             </div>
           </div>
 
           {aiReply && (
-            <div className="glass-subpanel p-3">
-              <p className="text-xs font-medium text-violet-300">AI Response</p>
-              <p className="mt-1 text-sm text-zinc-100">{aiReply}</p>
+            <div className="glass-subpanel p-3.5">
+              <p className="hud-kicker">Neural Response</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-zinc-100">{aiReply}</p>
             </div>
           )}
         </div>
 
-        {/* Text-to-Speech Synthesizer */}
-        <div className="glass-panel space-y-4 p-5">
+        {/* Expressive TTS & PCM Synthesizer */}
+        <div className="hud-card glass-panel space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-base font-medium text-white">2. TTS Voice, Emotion & PCM Playback</h3>
+            <div className="flex items-center gap-2.5">
+              <HudIconBadge icon={Volume2} tone="violet" size="sm" />
+              <h3 className="text-sm font-semibold text-white">02 · Expressive TTS & PCM</h3>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="Select Emotion"
                 value={selectedEmotion}
                 onChange={(e) => setSelectedEmotion(e.target.value)}
-                className="rounded-lg border border-violet-500/30 bg-[#1F1F1F] px-2.5 py-1.5 text-xs font-medium text-violet-200"
+                className="rounded-xl border border-violet-400/35 bg-[#121625] px-2.5 py-1.5 text-xs font-medium text-violet-200 focus:border-violet-400 focus:outline-none"
               >
                 {EMOTION_OPTIONS.map((emo) => (
                   <option key={emo.value} value={emo.value}>
-                    Emotion: {emo.label}
+                    Mood: {emo.label}
                   </option>
                 ))}
               </select>
@@ -364,11 +401,11 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
                 aria-label="Select TTS voice"
                 value={selectedVoice}
                 onChange={(e) => setSelectedVoice(e.target.value)}
-                className="rounded-lg border border-white/10 bg-[#1F1F1F] px-3 py-1.5 text-xs font-medium text-zinc-100"
+                className="max-w-[160px] rounded-xl border border-white/10 bg-[#121625] px-2.5 py-1.5 text-xs font-medium text-zinc-100 focus:border-violet-400 focus:outline-none"
               >
                 {voices.map((v) => (
                   <option key={v} value={v}>
-                    Voice: {v}
+                    {v}
                   </option>
                 ))}
               </select>
@@ -384,7 +421,7 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
                   setTtsText(preset.text);
                   setSelectedEmotion(preset.emotion);
                 }}
-                className="rounded-lg border border-white/10 bg-[#1F1F1F] px-2.5 py-1 text-xs text-zinc-300 transition hover:border-violet-400/50 hover:text-white"
+                className="rounded-xl border border-white/10 bg-[#14192A] px-2.5 py-1 text-xs text-zinc-300 transition hover:border-violet-400/45 hover:text-white"
               >
                 {preset.label}
               </button>
@@ -392,13 +429,13 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-zinc-500">Insert tag:</span>
+            <span className="text-[11px] text-zinc-500">Cue tags:</span>
             {AUDIO_TAG_CHIPS.map((tag) => (
               <button
                 key={tag}
                 type="button"
                 onClick={() => setTtsText((prev) => `${prev.trim()} ${tag}`.trim())}
-                className="rounded-md border border-blue-500/25 bg-blue-500/10 px-2 py-0.5 font-mono text-[11px] text-blue-300 transition hover:border-blue-400/50 hover:text-white"
+                className="rounded-lg border border-blue-500/25 bg-blue-500/10 px-2 py-0.5 font-mono text-[11px] text-blue-300 transition hover:border-blue-400/50 hover:text-white"
               >
                 {tag}
               </button>
@@ -407,10 +444,10 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
 
           <div>
             <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-              Speech Text (English or Malayalam)
+              Synthesis Script (English or Malayalam)
             </label>
             <textarea
-              rows={5}
+              rows={4}
               value={ttsText}
               onChange={(e) => setTtsText(e.target.value)}
               placeholder="Enter English or Malayalam text to convert to 16 kHz mono s16le PCM..."
@@ -418,9 +455,9 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
             />
           </div>
 
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-mono text-xs text-zinc-400">
-              {timings.tts !== undefined ? `TTS + PCM: ${timings.tts} ms` : "Output: 16kHz Mono s16le"}
+              {timings.tts !== undefined ? `TTS + PCM: ${timings.tts} ms` : "16 kHz Mono s16le"}
             </span>
             <button
               type="button"
@@ -429,30 +466,30 @@ export function VoiceLabPage({ settings, onActivityCompleted }: VoiceLabPageProp
               className="btn-primary"
             >
               <Volume2 className="h-4 w-4" />
-              <span>{busyStep === "tts" ? "Synthesizing..." : "Generate PCM Speech"}</span>
+              <span>{busyStep === "tts" ? "Synthesizing..." : "Render PCM Audio"}</span>
             </button>
           </div>
 
           {generatedAudioUrl ? (
-            <div className="glass-subpanel space-y-2 p-4">
+            <div className="glass-subpanel space-y-2.5 p-4">
               <div className="flex items-center justify-between text-xs text-zinc-300">
-                <span className="inline-flex items-center gap-1.5 font-medium text-blue-300">
+                <span className="inline-flex items-center gap-1.5 font-medium text-violet-200">
                   <Play className="h-3.5 w-3.5" />
-                  <span>Generated 16 kHz Mono PCM Playback</span>
+                  <span>16 kHz Mono PCM Output</span>
                 </span>
                 <a
                   href={generatedAudioUrl}
                   download="ultron_ai_16k_mono.wav"
-                  className="font-mono text-violet-300 underline-offset-2 hover:underline"
+                  className="font-mono text-blue-300 underline-offset-2 hover:underline"
                 >
-                  Download WAV
+                  Export WAV
                 </a>
               </div>
               <audio controls src={generatedAudioUrl} className="w-full" />
             </div>
           ) : (
-            <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-zinc-400">
-              Generate speech or run the voice pipeline to audition the exact 16 kHz mono audio sent to your ESP32-C3 speaker.
+            <div className="rounded-xl border border-dashed border-white/10 p-5 text-center text-xs text-zinc-400">
+              Render speech or execute the voice pipeline to audition the exact 16 kHz mono PCM stream sent to your ESP32-C3 amplifier.
             </div>
           )}
         </div>

@@ -7,11 +7,17 @@
     color-scheme: dark;
   }
 
+  html {
+    background-color: #06070b;
+    scroll-behavior: smooth;
+  }
+
   body {
     background-color: #06070b;
     color: #f4f4f5;
     font-family: "Geist", ui-sans-serif, system-ui, sans-serif;
     overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
   }
 
   h1,
@@ -23,15 +29,20 @@
   p {
     text-wrap: pretty;
   }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(139, 92, 246, 0.28) transparent;
+  }
 }
 
 @layer components {
   .bento-canvas {
     background-color: #06070b;
     background-image:
-      radial-gradient(circle at 12% 14%, rgba(59, 130, 246, 0.14), transparent 36%),
-      radial-gradient(circle at 88% 22%, rgba(139, 92, 246, 0.15), transparent 38%),
-      radial-gradient(circle at 75% 84%, rgba(234, 88, 12, 0.08), transparent 34%);
+      radial-gradient(circle at 10% 12%, rgba(59, 130, 246, 0.14), transparent 36%),
+      radial-gradient(circle at 88% 18%, rgba(139, 92, 246, 0.16), transparent 38%),
+      radial-gradient(circle at 82% 84%, rgba(234, 88, 12, 0.09), transparent 34%);
   }
 
   .glass-panel {
@@ -46,20 +57,23 @@
   }
 
   .glass-subpanel {
-    @apply rounded-xl border border-white/[0.08] bg-[#131726]/85 backdrop-blur-md transition-all duration-300 ease-achu;
+    @apply rounded-xl border border-white/[0.08] bg-[#121625]/85 backdrop-blur-xl transition-all duration-200;
+  }
+
+  .hud-kicker {
+    @apply font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-300/80;
   }
 
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-violet-600 px-3.5 py-2 text-sm font-semibold text-white transition-all duration-300 ease-achu hover:from-blue-500 hover:to-violet-500 active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-blue-400/70 disabled:cursor-not-allowed disabled:opacity-50;
-    box-shadow: 0 8px 24px -8px rgba(99, 102, 241, 0.55);
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-violet-400/35 bg-gradient-to-r from-blue-600 to-violet-600 px-4 py-2 text-sm font-medium text-white shadow-[0_8px_24px_-8px_rgba(99,102,241,0.75)] transition-all duration-200 ease-achu hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-[#161B2C] px-3.5 py-2 text-sm font-semibold text-zinc-100 transition-all duration-300 ease-achu hover:border-violet-400/45 hover:bg-[#1D2338] active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-violet-400/60 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#14192A] px-3.5 py-2 text-sm font-medium text-zinc-200 transition-all duration-200 ease-achu hover:border-violet-400/30 hover:bg-[#1B2138] hover:text-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .input-field {
-    @apply w-full rounded-xl border border-white/10 bg-[#121624] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors duration-200 focus:border-violet-500/70 focus:outline-none focus:ring-2 focus:ring-violet-500/25;
+    @apply w-full rounded-xl border border-white/10 bg-[#0A0D16] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 transition-colors duration-200 focus:border-violet-500/60 focus:outline-none focus:ring-2 focus:ring-violet-500/20;
   }
 }
 

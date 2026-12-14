@@ -1,4 +1,9 @@
+import { useRef } from "react";
+import gsap from "gsap";
+import { useGSAP } from "@gsap/react";
 import type { RobotMood, RobotState } from "../types";
+
+gsap.registerPlugin(useGSAP);
 
 interface RobotOledPreviewProps {
   mood: RobotMood;
@@ -8,30 +13,51 @@ interface RobotOledPreviewProps {
 
 export function RobotOledPreview({ mood, state, online }: RobotOledPreviewProps) {
   const effectiveMood: RobotMood = online ? mood : "SLEEPY";
+  const reticleRef = useRef<HTMLDivElement | null>(null);
+
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        gsap.to(".hud-reticle-spin", {
+          rotation: 360,
+          duration: 28,
+          repeat: -1,
+          ease: "none",
+          transformOrigin: "50% 50%",
+        });
+        gsap.to(".hud-reticle-reverse", {
+          rotation: -360,
+          duration: 18,
+          repeat: -1,
+          ease: "none",
+          transformOrigin: "50% 50%",
+        });
+      });
+    },
+    { scope: reticleRef },
+  );
 
   return (
-    <div className="relative flex flex-col items-center justify-center py-2">
+    <div ref={reticleRef} className="relative flex flex-col items-center justify-center py-1">
       <div className="mb-3 flex w-full items-center justify-between">
-        <span className="text-xs font-medium uppercase tracking-wider text-zinc-400">
-          HUD OLED Core
-        </span>
-        <span className="rounded-full border border-violet-500/35 bg-violet-500/15 px-2.5 py-0.5 font-mono text-[11px] text-violet-300">
+        <span className="hud-kicker">HUD Reticle Core</span>
+        <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-0.5 font-mono text-[11px] text-violet-200">
           {effectiveMood}
         </span>
       </div>
 
-      {/* Concentric Solo-Leveling style HUD Reticle Ring wrapping the 128x64 OLED */}
+      {/* Concentric HUD Reticle Ring wrapping the 128x64 OLED */}
       <div className="relative flex h-44 w-full max-w-[290px] items-center justify-center">
-        {/* Outer rotating / dashed HUD ring */}
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="h-44 w-44 rounded-full border border-violet-500/25 shadow-[0_0_40px_-10px_rgba(139,92,246,0.45)]" />
-          <div className="absolute h-36 w-36 rounded-full border border-dashed border-blue-400/25" />
-          <div className="absolute h-px w-full bg-gradient-to-r from-transparent via-violet-500/30 to-transparent" />
-          <div className="absolute h-full w-px bg-gradient-to-b from-transparent via-blue-500/30 to-transparent" />
+          <div className="hud-reticle-spin h-44 w-44 rounded-full border border-violet-500/30 shadow-[0_0_40px_-10px_rgba(139,92,246,0.45)]" />
+          <div className="hud-reticle-reverse absolute h-36 w-36 rounded-full border border-dashed border-blue-400/30" />
+          <div className="absolute h-px w-full bg-gradient-to-r from-transparent via-violet-500/35 to-transparent" />
+          <div className="absolute h-full w-px bg-gradient-to-b from-transparent via-blue-500/35 to-transparent" />
         </div>
 
         {/* Central 128x64 OLED Display */}
-        <div className="relative z-10 flex aspect-[2/1] w-[216px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-violet-400/35 bg-[#050711]/95 p-3 shadow-[0_0_28px_-6px_rgba(99,102,241,0.5)]">
+        <div className="relative z-10 flex aspect-[2/1] w-[214px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-violet-400/40 bg-[#050711]/95 p-3 shadow-[0_0_28px_-6px_rgba(99,102,241,0.55)]">
           <div className="flex items-center justify-center gap-6">
             {effectiveMood === "ERROR" ? (
               <>
@@ -89,8 +115,8 @@ export function RobotOledPreview({ mood, state, online }: RobotOledPreviewProps)
           </div>
 
           <div className="absolute bottom-1 left-2.5 right-2.5 flex items-center justify-between font-mono text-[9px] text-sky-300/60">
-            <span>0x3C</span>
-            <span>{online ? state.toUpperCase() : "SLEEP"}</span>
+            <span>I2C 0x3C</span>
+            <span>{online ? state.toUpperCase() : "STANDBY"}</span>
           </div>
         </div>
       </div>
