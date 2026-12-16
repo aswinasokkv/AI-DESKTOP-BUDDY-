@@ -137,6 +137,10 @@ _VOICE_SINGLE_PASS_RE = re.compile(
     r"TRANSCRIPT\s*:\s*(.*?)\s*REPLY\s*:\s*(.+)",
     re.IGNORECASE | re.DOTALL,
 )
+_VOICE_SEARCH_PASS_RE = re.compile(
+    r"TRANSCRIPT\s*:\s*(.*?)\s*SEARCH\s*:\s*(.+)",
+    re.IGNORECASE | re.DOTALL,
+)
 
 def _build_gemini_config(
     instructions: str,
@@ -608,15 +612,27 @@ def generate_voice_reply_single_pass(
     max_answer_words: int,
     language: str | None = None,
 ) -> Tuple[str, ChatResult] | None:
-    """Decode spoken WAV audio and generate the contextual reply in a single Gemini call."""
+    """Decode spoken WAV audio and generate the contextual reply in a single fast Gemini call.
+
+    Avoids attaching function-calling `tools` to the audio request (which adds ~1-1.6s latency
+    on Gemini Flash-Lite) by using a lightweight `SEARCH: <query>` line when live web data is needed.
+    """
     settings = get_settings()
     search_enabled = settings.search_configured
     voice_word_cap = min(max_answer_words, 35)
     base_instructions = _build_system_instructions(
         voice_word_cap,
-        search_enabled=search_enabled,
+        search_enabled=False,
     )
     lang_note = f" Spoken language hint: {language.strip()}." if language and language.strip() else ""
+    search_format_note = (
+        "\nOnly if live web data is required (weather, news, live scores, prices, or current facts), "
+        "reply instead with:\n"
+        "TRANSCRIPT: <exact verbatim words>\n"
+        "SEARCH: <concise Google search query>"
+        if search_enabled
+        else ""
+    )
     instructions = (
         f"{base_instructions} "
         "You will receive the user's latest spoken question as an audio recording."
@@ -624,6 +640,7 @@ def generate_voice_reply_single_pass(
         "Respond using this exact 2-line structure:\n"
         "TRANSCRIPT: <exact verbatim words spoken in the audio in English or Malayalam>\n"
         "REPLY: [EMOTION:<tag>] <your concise, friendly spoken answer>"
+        f"{search_format_note}"
     )
 
     client = get_gemini_client()
@@ -646,84 +663,93 @@ def generate_voice_reply_single_pass(
         )
     )
 
-    tools = None
-    if search_enabled:
-        search_decl = genai_types.FunctionDeclaration(
-            name="search_google",
-            description=(
-                "Search Google for real-time information, weather, latest news, "
-                "sports scores, prices, or current facts."
-            ),
-            parameters=genai_types.Schema(
-                type=genai_types.Type.OBJECT,
-                properties={
-                    "query": genai_types.Schema(
-                        type=genai_types.Type.STRING,
-                        description="Concise Google search query string.",
-                    )
-                },
-                required=["query"],
-            ),
-        )
-        tools = [genai_types.Tool(function_declarations=[search_decl])]
-
     config = _build_gemini_config(
         instructions=instructions,
-        max_output_tokens=max(160, min(600, voice_word_cap * 4 + 80)),
+        max_output_tokens=max(140, min(420, voice_word_cap * 4 + 60)),
         model=model,
-        tools=tools,
+        tools=None,
     )
 
     started = time.perf_counter()
     search_queries: List[str] = []
-    raw_output = ""
     active_model = model
 
-    for _round in range(3):
-        try:
-            response, active_model = generate_gemini_with_fallback(
-                client=client,
-                primary_model=active_model,
-                contents=contents,
-                config=config,
-            )
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gemini voice pipeline failed: {redact_secrets(str(exc))}",
-            ) from exc
+    try:
+        response, active_model = generate_gemini_with_fallback(
+            client=client,
+            primary_model=active_model,
+            contents=contents,
+            config=config,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Gemini voice pipeline failed: {redact_secrets(str(exc))}",
+        ) from exc
 
-        function_calls = getattr(response, "function_calls", None) or []
-        if not function_calls:
-            raw_output = (getattr(response, "text", None) or "").strip()
-            break
+    raw_output = (getattr(response, "text", None) or "").strip()
 
-        if getattr(response, "candidates", None):
-            candidate_content = getattr(response.candidates[0], "content", None)
-            if candidate_content is not None:
-                contents.append(candidate_content)
-
-        response_parts: List[genai_types.Part] = []
-        for fc in function_calls:
-            fn_name = getattr(fc, "name", "")
-            fn_args = dict(getattr(fc, "args", None) or {})
-            if fn_name == "search_google":
-                query_val = str(fn_args.get("query") or "")
-                if query_val:
-                    search_queries.append(query_val)
-                    search_result = search_google(query_val)
-                    response_parts.append(
-                        genai_types.Part.from_function_response(
-                            name="search_google",
-                            response=search_result,
+    # Optional fast text-only search grounding round if Gemini requested live web info
+    search_match = _VOICE_SEARCH_PASS_RE.search(raw_output) if search_enabled else None
+    if search_match and not _VOICE_SINGLE_PASS_RE.search(raw_output):
+        transcript = " ".join(search_match.group(1).split()).strip().strip('"').strip("'")
+        query_val = " ".join(search_match.group(2).splitlines()[0].split()).strip().strip('"').strip("'")
+        if transcript and query_val:
+            search_queries.append(query_val)
+            search_result = search_google(query_val)
+            followup_contents: List[genai_types.Content] = [
+                genai_types.Content(
+                    role="model" if msg.role == "assistant" else "user",
+                    parts=[genai_types.Part.from_text(text=msg.content)],
+                )
+                for msg in history
+            ]
+            followup_contents.append(
+                genai_types.Content(
+                    role="user",
+                    parts=[
+                        genai_types.Part.from_text(
+                            text=(
+                                f"User asked: {transcript}\n"
+                                f"Google search results for '{query_val}': {json.dumps(search_result)}\n"
+                                "Answer concisely in spoken form starting with [EMOTION:<tag>]."
+                            )
                         )
-                    )
+                    ],
+                )
+            )
+            followup_cfg = _build_gemini_config(
+                instructions=base_instructions,
+                max_output_tokens=max(120, min(320, voice_word_cap * 3)),
+                model=active_model,
+                tools=None,
+            )
+            try:
+                f_resp, active_model = generate_gemini_with_fallback(
+                    client=client,
+                    primary_model=active_model,
+                    contents=followup_contents,
+                    config=followup_cfg,
+                )
+                raw_reply = (getattr(f_resp, "text", None) or "").strip()
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Gemini voice search follow-up failed: {redact_secrets(str(exc))}",
+                ) from exc
 
-        if response_parts:
-            contents.append(genai_types.Content(role="user", parts=response_parts))
-        else:
-            raw_output = (getattr(response, "text", None) or "").strip()
-            break
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            emotion, reply_text = _extract_emotion_and_clean_reply(raw_reply, transcript)
+            if reply_text:
+                return transcript, ChatResult(
+                    reply_text=reply_text,
+                    model=active_model,
+                    mood=_emotion_to_robot_mood(emotion),
+                    emotion=emotion,
+                    latency_ms=latency_ms,
+                    search_queries=search_queries,
+                )
+            return None
 
     match = _VOICE_SINGLE_PASS_RE.search(raw_output)
     if not match:

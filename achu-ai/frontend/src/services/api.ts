@@ -11,10 +11,20 @@ import type {
   VoiceLabTranscribeResponse,
 } from "../types";
 
-const RAW_BASE = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+const DEFAULT_CLOUD_BACKEND = "https://ultron-ai-backend-78g2.onrender.com";
+
+export function getApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  if (typeof window !== "undefined" && window.location.hostname.endsWith(".vercel.app")) {
+    return DEFAULT_CLOUD_BACKEND;
+  }
+  return "";
+}
 
 function apiUrl(path: string): string {
-  return RAW_BASE ? `${RAW_BASE}${path}` : path;
+  const base = getApiBaseUrl();
+  return base ? `${base}${path}` : path;
 }
 
 function getAuthHeaders(): Record<string, string> {

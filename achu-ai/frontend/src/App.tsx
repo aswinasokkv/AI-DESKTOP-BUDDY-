@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { ShellLayout } from "./components/ShellLayout";
 import { OverviewPage } from "./pages/OverviewPage";
-import { api } from "./services/api";
+import { api, getApiBaseUrl } from "./services/api";
 import type {
   AnalyticsResponse,
   BootstrapResponse,
@@ -117,7 +117,7 @@ export function App() {
     document.addEventListener("visibilitychange", onVisibility);
 
     // Real-time Server-Sent Events stream when connecting directly to FastAPI / Vite proxy
-    const rawBase = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+    const rawBase = getApiBaseUrl();
     const useSse =
       Boolean(rawBase) ||
       window.location.hostname === "127.0.0.1" ||
