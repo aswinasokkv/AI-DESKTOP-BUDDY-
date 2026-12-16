@@ -6,7 +6,7 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
-from typing import List, Sequence, Tuple
+from typing import Iterator, List, Sequence, Tuple
 
 from fastapi import HTTPException, status
 from google.genai import types as genai_types
@@ -149,6 +149,12 @@ def _build_gemini_config(
         "max_output_tokens": max_output_tokens,
         "tools": tools,
     }
+    afc_cls = getattr(genai_types, "AutomaticFunctionCallingConfig", None)
+    if afc_cls is not None:
+        try:
+            kwargs["automatic_function_calling"] = afc_cls(disable=True)
+        except Exception:
+            pass
     thinking_cls = getattr(genai_types, "ThinkingConfig", None)
     if thinking_cls is not None and model.startswith("gemini-2.5"):
         try:
@@ -403,6 +409,198 @@ def generate_ai_reply(
     )
 
 
+def stream_ai_reply(
+    user_message: str,
+    history: Sequence[Message],
+    model: str,
+    max_answer_words: int,
+    provider: str = "openai",
+) -> Iterator[Tuple[str, object]]:
+    """Stream AI reply deltas as ('delta', str), ('search', str), and final ('done', ChatResult)."""
+    settings = get_settings()
+    search_enabled = settings.search_configured
+    instructions = _build_system_instructions(max_answer_words, search_enabled=search_enabled)
+    use_gemini = provider == "gemini" or model.startswith("gemini-")
+
+    if not use_gemini:
+        chat_res = generate_ai_reply(
+            user_message=user_message,
+            history=history,
+            model=model,
+            max_answer_words=max_answer_words,
+            provider=provider,
+        )
+        yield ("delta", chat_res.reply_text)
+        yield ("done", chat_res)
+        return
+
+    client = get_gemini_client()
+    contents: List[genai_types.Content] = [
+        genai_types.Content(
+            role="model" if msg.role == "assistant" else "user",
+            parts=[genai_types.Part.from_text(text=msg.content)],
+        )
+        for msg in history
+    ]
+    contents.append(
+        genai_types.Content(
+            role="user",
+            parts=[genai_types.Part.from_text(text=user_message)],
+        )
+    )
+
+    tools = None
+    if search_enabled:
+        search_decl = genai_types.FunctionDeclaration(
+            name="search_google",
+            description=(
+                "Search Google for real-time information, weather, latest news, "
+                "sports scores, prices, or current facts."
+            ),
+            parameters=genai_types.Schema(
+                type=genai_types.Type.OBJECT,
+                properties={
+                    "query": genai_types.Schema(
+                        type=genai_types.Type.STRING,
+                        description="Concise Google search query string.",
+                    )
+                },
+                required=["query"],
+            ),
+        )
+        tools = [genai_types.Tool(function_declarations=[search_decl])]
+
+    config = _build_gemini_config(
+        instructions=instructions,
+        max_output_tokens=max(140, min(800, max_answer_words * 3)),
+        model=model,
+        tools=tools,
+    )
+
+    started = time.perf_counter()
+    search_queries: List[str] = []
+    active_model = model
+    full_raw_parts: List[str] = []
+
+    for _round in range(3):
+        round_raw = ""
+        emitted_len = 0
+        prefix_resolved = False
+        prefix_skip = 0
+        pending_fcs = []
+        last_candidate_content = None
+
+        try:
+            stream_iter = client.models.generate_content_stream(
+                model=active_model,
+                contents=contents,
+                config=config,
+            )
+            for chunk in stream_iter:
+                fcs = getattr(chunk, "function_calls", None) or []
+                if fcs:
+                    pending_fcs.extend(fcs)
+                    if getattr(chunk, "candidates", None):
+                        cand_c = getattr(chunk.candidates[0], "content", None)
+                        if cand_c is not None:
+                            last_candidate_content = cand_c
+                    continue
+
+                piece = getattr(chunk, "text", None) or ""
+                if not piece:
+                    continue
+                round_raw += piece
+
+                if not prefix_resolved:
+                    stripped = round_raw.lstrip()
+                    if not stripped:
+                        continue
+                    if stripped.startswith("["):
+                        close_idx = round_raw.find("]")
+                        if close_idx != -1:
+                            m = _EMOTION_PREFIX_RE.match(round_raw)
+                            prefix_skip = m.end() if m else 0
+                            prefix_resolved = True
+                        elif len(round_raw) > 32:
+                            prefix_resolved = True
+                    else:
+                        prefix_resolved = True
+
+                if prefix_resolved:
+                    visible = round_raw[prefix_skip:]
+                    if len(visible) > emitted_len:
+                        delta = visible[emitted_len:]
+                        emitted_len = len(visible)
+                        if delta:
+                            yield ("delta", delta)
+        except Exception:
+            if emitted_len == 0 and not pending_fcs:
+                # Seamless fallback to retry/fallback non-streaming path before any token was sent
+                fallback_res = generate_ai_reply(
+                    user_message=user_message,
+                    history=history,
+                    model=model,
+                    max_answer_words=max_answer_words,
+                    provider=provider,
+                )
+                yield ("delta", fallback_res.reply_text)
+                yield ("done", fallback_res)
+                return
+            raise
+
+        if pending_fcs:
+            if last_candidate_content is not None:
+                contents.append(last_candidate_content)
+            response_parts: List[genai_types.Part] = []
+            for fc in pending_fcs:
+                fn_name = getattr(fc, "name", "")
+                fn_args = dict(getattr(fc, "args", None) or {})
+                if fn_name == "search_google":
+                    query_val = str(fn_args.get("query") or user_message)
+                    search_queries.append(query_val)
+                    yield ("search", query_val)
+                    search_result = search_google(query_val)
+                    response_parts.append(
+                        genai_types.Part.from_function_response(
+                            name="search_google",
+                            response=search_result,
+                        )
+                    )
+            if response_parts:
+                contents.append(genai_types.Content(role="user", parts=response_parts))
+                continue
+
+        if round_raw and not prefix_resolved:
+            m = _EMOTION_PREFIX_RE.match(round_raw)
+            visible = round_raw[m.end():] if m else round_raw
+            if len(visible) > emitted_len:
+                yield ("delta", visible[emitted_len:])
+
+        full_raw_parts.append(round_raw)
+        break
+
+    raw_reply = "".join(full_raw_parts).strip()
+    latency_ms = int((time.perf_counter() - started) * 1000)
+    if not raw_reply:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="AI language model returned an empty response.",
+        )
+
+    emotion, reply_text = _extract_emotion_and_clean_reply(raw_reply, user_message)
+    yield (
+        "done",
+        ChatResult(
+            reply_text=reply_text,
+            model=active_model,
+            mood=_emotion_to_robot_mood(emotion),
+            emotion=emotion,
+            latency_ms=latency_ms,
+            search_queries=search_queries,
+        ),
+    )
+
+
 def generate_voice_reply_single_pass(
     audio_bytes: bytes,
     history: Sequence[Message],
@@ -413,7 +611,7 @@ def generate_voice_reply_single_pass(
     """Decode spoken WAV audio and generate the contextual reply in a single Gemini call."""
     settings = get_settings()
     search_enabled = settings.search_configured
-    voice_word_cap = min(max_answer_words, 45)
+    voice_word_cap = min(max_answer_words, 35)
     base_instructions = _build_system_instructions(
         voice_word_cap,
         search_enabled=search_enabled,

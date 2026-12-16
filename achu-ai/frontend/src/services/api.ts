@@ -82,6 +82,79 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  sendChatStream: async (
+    payload: { session_id: string; message: string; device_id?: string },
+    callbacks: {
+      onDelta?: (chunk: string) => void;
+      onSearch?: (query: string) => void;
+    } = {}
+  ): Promise<ChatResponse> => {
+    const res = await fetch(apiUrl("/api/chat/stream"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.status === 404 || !res.body) {
+      const fallback = await api.sendChat(payload);
+      callbacks.onDelta?.(fallback.response);
+      return fallback;
+    }
+
+    if (!res.ok) {
+      throw new Error(await parseError(res));
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalResponse: ChatResponse | null = null;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split("\n\n");
+      buffer = frames.pop() || "";
+
+      for (const frame of frames) {
+        const dataLines = frame
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trim());
+        if (dataLines.length === 0) continue;
+
+        let evt: Record<string, unknown>;
+        try {
+          evt = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+
+        if (evt.type === "delta" && typeof evt.text === "string") {
+          callbacks.onDelta?.(evt.text);
+        } else if (evt.type === "search" && typeof evt.query === "string") {
+          callbacks.onSearch?.(evt.query);
+        } else if (evt.type === "error") {
+          throw new Error(
+            typeof evt.detail === "string" ? evt.detail : "Streaming chat failed."
+          );
+        } else if (evt.type === "done") {
+          finalResponse = evt as unknown as ChatResponse;
+        }
+      }
+    }
+
+    if (!finalResponse) {
+      throw new Error("Stream ended before receiving final response.");
+    }
+    return finalResponse;
+  },
+
   synthesizeSpeechPcm: async (payload: {
     text: string;
     voice?: string;

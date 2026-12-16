@@ -47,6 +47,7 @@ _UNCOMPRESSED_PATHS = {
     "/api/robot/ask",
     "/api/robot/text-to-speech",
     "/api/robot/events",
+    "/api/chat/stream",
 }
 
 

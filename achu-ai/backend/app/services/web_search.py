@@ -11,7 +11,7 @@ from app.security.authentication import redact_secrets
 from app.services.http_pool import get_http_client
 
 
-def search_google(query: str, max_results: int = 5) -> Dict[str, Any]:
+def search_google(query: str, max_results: int = 3) -> Dict[str, Any]:
     """Query Google Search via Serper.dev and return compact structured results for LLM grounding."""
     settings = get_settings()
     if not settings.search_configured:
@@ -30,7 +30,7 @@ def search_google(query: str, max_results: int = 5) -> Dict[str, Any]:
                 "Content-Type": "application/json",
             },
             json={"q": cleaned_query, "num": max(1, min(8, max_results))},
-            timeout=10.0,
+            timeout=5.0,
         )
         resp.raise_for_status()
         data = resp.json()

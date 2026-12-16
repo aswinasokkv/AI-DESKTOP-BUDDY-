@@ -229,14 +229,14 @@ def _synthesize_elevenlabs_audio(
     for out_fmt in formats:
         params: dict = {"output_format": out_fmt}
         if not is_v3_or_v4:
-            params["optimize_streaming_latency"] = 3
+            params["optimize_streaming_latency"] = 4
         try:
             resp = http_client.post(
                 url,
                 params=params,
                 headers=headers,
                 json=body,
-                timeout=settings.openai_timeout_seconds,
+                timeout=min(settings.openai_timeout_seconds, 20.0),
             )
         except httpx.HTTPError as exc:
             raise HTTPException(

@@ -8,6 +8,7 @@ from typing import Dict, List, Tuple
 
 from fastapi import HTTPException, status
 from google import genai
+from google.genai import types as genai_types
 from openai import OpenAI
 from sqlalchemy.orm import Session
 
@@ -17,7 +18,6 @@ from app.database.models import AppSetting
 GEMINI_FALLBACK_MODELS: List[str] = [
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash-lite",
 ]
 
 _OPENAI_CLIENT_CACHE: Dict[str, OpenAI] = {}
@@ -126,17 +126,36 @@ def get_gemini_client() -> genai.Client:
             detail="GEMINI_API_KEY is not configured on the backend server.",
         )
     key = settings.gemini_api_key.strip()
-    cached = _GEMINI_CLIENT_CACHE.get(key)
+    cache_key = f"{key}:{settings.gemini_timeout_ms}"
+    cached = _GEMINI_CLIENT_CACHE.get(cache_key)
     if cached is not None:
         return cached
-    client = genai.Client(api_key=key)
-    _GEMINI_CLIENT_CACHE[key] = client
+    client = genai.Client(
+        api_key=key,
+        http_options=genai_types.HttpOptions(timeout=settings.gemini_timeout_ms),
+    )
+    _GEMINI_CLIENT_CACHE[cache_key] = client
     return client
 
 
 def _is_transient_gemini_error(exc: Exception) -> bool:
+    if isinstance(exc, TimeoutError):
+        return True
     msg = str(exc).upper()
-    return any(code in msg for code in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "OVERLOADED"))
+    return any(
+        code in msg
+        for code in (
+            "503",
+            "504",
+            "UNAVAILABLE",
+            "429",
+            "RESOURCE_EXHAUSTED",
+            "OVERLOADED",
+            "DEADLINE_EXCEEDED",
+            "TIMEOUT",
+            "TIMED OUT",
+        )
+    )
 
 
 def generate_gemini_with_fallback(

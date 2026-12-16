@@ -38,7 +38,6 @@ SUPPORTED_TTS_VOICES = [
 SUPPORTED_CHAT_MODELS = [
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash-lite",
     "gpt-4.1-mini",
     "gpt-4.1",
     "gpt-4o-mini",
@@ -115,6 +114,7 @@ class Settings(BaseSettings):
     gemini_tts_voice: str = Field(default="en-IN-NeerjaNeural")
 
     openai_timeout_seconds: float = Field(default=45.0, ge=5.0, le=180.0)
+    gemini_timeout_ms: int = Field(default=12000, ge=3000, le=60000)
 
     # Audio & pipeline constraints
     max_audio_upload_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)

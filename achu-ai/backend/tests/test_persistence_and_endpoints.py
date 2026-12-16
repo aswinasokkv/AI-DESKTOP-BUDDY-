@@ -460,5 +460,50 @@ def test_gemini_strips_thinking_config_on_400_invalid_argument() -> None:
     assert seen_thinking[1] is None
 
 
+def test_chat_stream_emits_deltas_strips_emotion_and_persists_turn(client, monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+    from app.config import get_settings
+
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key-for-tests")
+    get_settings.cache_clear()
+
+    class _FakeModels:
+        def generate_content_stream(self, **_kwargs):
+            yield SimpleNamespace(text="[EMOTION:happy] Hello ")
+            yield SimpleNamespace(text="from Ultron!")
+
+    monkeypatch.setattr(
+        "app.services.ai_chat.get_gemini_client",
+        lambda: SimpleNamespace(models=_FakeModels()),
+    )
+
+    resp = client.post(
+        "/api/chat/stream",
+        json={"session_id": "stream-sess-1", "message": "Hi there!"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/event-stream")
+
+    events = [
+        json.loads(line[5:].strip())
+        for line in resp.text.splitlines()
+        if line.startswith("data:")
+    ]
+    deltas = "".join(e["text"] for e in events if e.get("type") == "delta")
+    done_evts = [e for e in events if e.get("type") == "done"]
+
+    assert deltas == "Hello from Ultron!"
+    assert len(done_evts) == 1
+    assert done_evts[0]["emotion"] == "happy"
+    assert done_evts[0]["response"] == "Hello from Ultron!"
+
+    convo = client.get("/api/conversations/stream-sess-1")
+    assert convo.status_code == 200
+    assert len(convo.json()["messages"]) == 2
+
+
+
 
 

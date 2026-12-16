@@ -49,6 +49,7 @@ export function LiveChatPage({
   const [messages, setMessages] = useState<LocalChatItem[]>([]);
   const [inputText, setInputText] = useState("");
   const [sending, setSending] = useState(false);
+  const [statusLabel, setStatusLabel] = useState<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadingSession, setLoadingSession] = useState(false);
@@ -126,8 +127,10 @@ export function LiveChatPage({
     setError(null);
     setInputText("");
     setSending(true);
+    setStatusLabel("Thinking...");
 
     const optimisticId = `tmp-${Date.now()}`;
+    const streamingId = `ai-${Date.now() + 1}`;
     setMessages((prev) => [
       ...prev,
       {
@@ -137,32 +140,57 @@ export function LiveChatPage({
         source: "text",
         createdAt: new Date().toISOString(),
       },
+      {
+        id: streamingId,
+        role: "assistant",
+        content: "",
+        source: "text",
+        createdAt: new Date().toISOString(),
+      },
     ]);
 
     try {
-      const res = await api.sendChat({
-        session_id: activeSessionId,
-        message: text,
-        device_id: "web-dashboard",
-      });
-      setMessages((prev) => [
-        ...prev,
+      const res = await api.sendChatStream(
         {
-          id: `ai-${Date.now()}`,
-          role: "assistant",
-          content: res.response,
-          source: "text",
-          emotion: res.emotion,
-          searchQueries: res.search_queries,
-          processingMs: res.processing_ms,
-          createdAt: res.created_at,
+          session_id: activeSessionId,
+          message: text,
+          device_id: "web-dashboard",
         },
-      ]);
+        {
+          onDelta: (chunk) => {
+            setStatusLabel(null);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === streamingId ? { ...m, content: `${m.content}${chunk}` } : m,
+              ),
+            );
+          },
+          onSearch: (query) => {
+            setStatusLabel(`Searching web: ${query}...`);
+          },
+        },
+      );
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === streamingId
+            ? {
+                ...m,
+                content: res.response,
+                emotion: res.emotion,
+                searchQueries: res.search_queries,
+                processingMs: res.processing_ms,
+                createdAt: res.created_at,
+              }
+            : m,
+        ),
+      );
       onActivityCompleted();
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== streamingId));
       setError(err instanceof Error ? err.message : "Failed to send chat message.");
     } finally {
       setSending(false);
+      setStatusLabel(null);
     }
   };
 
@@ -177,6 +205,7 @@ export function LiveChatPage({
     if (!wavBlob) return;
 
     setSending(true);
+    setStatusLabel("Processing voice...");
     try {
       const res = await api.askVoiceLab({
         wavBlob,
@@ -211,6 +240,7 @@ export function LiveChatPage({
       setError(err instanceof Error ? err.message : "Voice query failed.");
     } finally {
       setSending(false);
+      setStatusLabel(null);
     }
   };
 
@@ -328,7 +358,14 @@ export function LiveChatPage({
                       : "border-white/[0.07] bg-white/[0.03] text-zinc-100"
                   }`}
                 >
-                  <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                  <p className="whitespace-pre-wrap leading-relaxed">
+                    {msg.content || (
+                      <span className="inline-flex items-center gap-2 text-zinc-400">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#DFC5FE]" />
+                        <span>{statusLabel || "Thinking..."}</span>
+                      </span>
+                    )}
+                  </p>
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
                     <span className="font-mono">
                       {msg.source}
@@ -338,7 +375,7 @@ export function LiveChatPage({
                         : ""}
                       {msg.processingMs ? ` · ${msg.processingMs} ms` : ""}
                     </span>
-                    {msg.role === "assistant" && (
+                    {msg.role === "assistant" && msg.content && (
                       <button
                         type="button"
                         onClick={() => void handleSpeakMessage(msg)}
@@ -361,6 +398,19 @@ export function LiveChatPage({
                 )}
               </div>
             ))
+          )}
+          {sending && statusLabel && messages[messages.length - 1]?.role !== "assistant" && (
+            <div className="flex justify-start gap-2.5 sm:gap-3">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-purple-300/25 bg-purple-400/15">
+                <Bot className="h-4 w-4 text-[#DFC5FE]" />
+              </div>
+              <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] px-4 py-3 text-sm text-zinc-400">
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#DFC5FE]" />
+                  <span>{statusLabel}</span>
+                </span>
+              </div>
+            </div>
           )}
           <div ref={bottomRef} />
         </div>

@@ -12,14 +12,27 @@ from datetime import datetime, timezone
 from typing import Literal, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.database.database import get_db
+from app.database.database import get_db, get_session_factory
 from app.database.models import ConversationSession, DeviceStatus, Message
 from app.routes.conversations import get_analytics
 from app.routes.health import get_uptime_seconds, health_check
@@ -33,7 +46,7 @@ from app.services.conversation_store import (
     upsert_device_status,
 )
 from app.services.realtime_bus import realtime_bus
-from app.services.runtime_config import get_effective_config
+from app.services.runtime_config import EffectiveRuntimeConfig, get_effective_config
 from app.services.speech_to_text import transcribe_wav_audio
 from app.services.text_to_speech import synthesize_speech_pcm
 
@@ -121,113 +134,110 @@ def _encode_header_text(value: str, max_chars: int = 512) -> str:
     return quote(trimmed, safe=" ")
 
 
-def _execute_voice_pipeline(
-    db: Session,
+def _persist_voice_turn_background(
+    session_id: str,
+    device_id: str,
+    user_text: str,
+    assistant_text: str,
+    source: str,
+    mood: str,
+    processing_ms: int,
+    stt_ms: int,
+    llm_ms: int,
+    tts_ms: int,
+    language: Optional[str] = None,
+) -> None:
+    """Persist voice turn and update robot status after response dispatch."""
+    factory = get_session_factory()
+    bg_db = factory()
+    try:
+        record_conversation_turn(
+            db=bg_db,
+            session_id=session_id,
+            device_id=device_id,
+            user_text=user_text,
+            assistant_text=assistant_text,
+            source=source,
+            mood=mood,
+            processing_ms=processing_ms,
+            stt_ms=stt_ms,
+            llm_ms=llm_ms,
+            tts_ms=tts_ms,
+            language=language,
+        )
+        if source == "voice":
+            upsert_device_status(
+                bg_db,
+                device_id=device_id,
+                state="speaking",
+                mood=mood,
+                sample_rate=16000,
+                mic_status="active",
+                speaker_status="active",
+                mark_interaction=True,
+            )
+    finally:
+        bg_db.close()
+
+
+def _run_voice_network_pipeline(
     audio_bytes: bytes,
     filename: str,
     session_id: str,
     device_id: str,
-    source: str,
+    runtime_cfg: EffectiveRuntimeConfig,
+    history: list[Message],
     language: Optional[str] = None,
     voice_override: Optional[str] = None,
 ) -> VoicePipelineResult:
-    """Run WAV validation, STT+LLM (single-pass on Gemini), TTS, PCM conversion, and DB save."""
-    validate_wav_audio(audio_bytes)
-    runtime_cfg = get_effective_config(db)
-
+    """Pure network/audio stage (safe to run off the asyncio event loop in a worker thread)."""
     pipeline_start = time.perf_counter()
 
-    try:
-        history = get_recent_history(
-            db,
-            session_id=session_id,
-            memory_window=runtime_cfg.memory_window,
+    transcript_text: Optional[str] = None
+    stt_ms = 0
+    chat_res = None
+
+    # Fast path: single multimodal Gemini call for STT + contextual response together
+    if runtime_cfg.provider == "gemini" and runtime_cfg.stt_model.startswith("gemini-"):
+        single = generate_voice_reply_single_pass(
+            audio_bytes=audio_bytes,
+            history=history,
+            model=runtime_cfg.chat_model,
+            max_answer_words=runtime_cfg.max_answer_words,
+            language=language,
         )
+        if single is not None:
+            transcript_text, chat_res = single
 
-        transcript_text: Optional[str] = None
-        stt_ms = 0
-        chat_res = None
-
-        # Fast path: single multimodal Gemini call for STT + contextual response together
-        if runtime_cfg.provider == "gemini" and runtime_cfg.stt_model.startswith("gemini-"):
-            single = generate_voice_reply_single_pass(
-                audio_bytes=audio_bytes,
-                history=history,
-                model=runtime_cfg.chat_model,
-                max_answer_words=runtime_cfg.max_answer_words,
-                language=language,
-            )
-            if single is not None:
-                transcript_text, chat_res = single
-
-        if chat_res is None or not transcript_text:
-            stt_res = transcribe_wav_audio(
-                audio_bytes=audio_bytes,
-                model=runtime_cfg.stt_model,
-                filename=filename,
-                language=language,
-                provider=runtime_cfg.provider,
-            )
-            transcript_text = stt_res.text
-            stt_ms = stt_res.latency_ms
-            chat_res = generate_ai_reply(
-                user_message=transcript_text,
-                history=history,
-                model=runtime_cfg.chat_model,
-                max_answer_words=min(runtime_cfg.max_answer_words, 50),
-                provider=runtime_cfg.provider,
-            )
-
-        selected_voice = (voice_override or runtime_cfg.tts_voice).strip()
-        tts_res = synthesize_speech_pcm(
-            text=chat_res.reply_text,
-            model=runtime_cfg.tts_model,
-            voice=selected_voice,
-            instructions=runtime_cfg.tts_instructions,
+    if chat_res is None or not transcript_text:
+        stt_res = transcribe_wav_audio(
+            audio_bytes=audio_bytes,
+            model=runtime_cfg.stt_model,
+            filename=filename,
+            language=language,
             provider=runtime_cfg.provider,
-            emotion=chat_res.emotion,
         )
-    except HTTPException:
-        if source == "voice":
-            upsert_device_status(db, device_id=device_id, state="error", mood="ERROR")
-        raise
-    except Exception as exc:
-        if source == "voice":
-            upsert_device_status(db, device_id=device_id, state="error", mood="ERROR")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Voice processing pipeline error: {exc}",
-        ) from exc
+        transcript_text = stt_res.text
+        stt_ms = stt_res.latency_ms
+        chat_res = generate_ai_reply(
+            user_message=transcript_text,
+            history=history,
+            model=runtime_cfg.chat_model,
+            max_answer_words=min(runtime_cfg.max_answer_words, 35),
+            provider=runtime_cfg.provider,
+        )
 
-    total_ms = int((time.perf_counter() - pipeline_start) * 1000)
-
-    record_conversation_turn(
-        db=db,
-        session_id=session_id,
-        device_id=device_id,
-        user_text=transcript_text,
-        assistant_text=chat_res.reply_text,
-        source=source,
-        mood=chat_res.mood,
-        processing_ms=total_ms,
-        stt_ms=stt_ms,
-        llm_ms=chat_res.latency_ms,
-        tts_ms=tts_res.latency_ms,
-        language=language,
+    selected_voice = (voice_override or runtime_cfg.tts_voice).strip()
+    tts_res = synthesize_speech_pcm(
+        text=chat_res.reply_text,
+        model=runtime_cfg.tts_model,
+        voice=selected_voice,
+        instructions=runtime_cfg.tts_instructions,
+        provider=runtime_cfg.provider,
+        emotion=chat_res.emotion,
     )
 
-    if source == "voice":
-        upsert_device_status(
-            db,
-            device_id=device_id,
-            state="speaking",
-            mood=chat_res.mood,
-            sample_rate=16000,
-            mic_status="active",
-            speaker_status="active",
-            mark_interaction=True,
-        )
-
+    total_ms = int((time.perf_counter() - pipeline_start) * 1000)
     return VoicePipelineResult(
         session_id=session_id,
         device_id=device_id,
@@ -244,8 +254,70 @@ def _execute_voice_pipeline(
     )
 
 
+async def _execute_voice_pipeline_async(
+    db: Session,
+    audio_bytes: bytes,
+    filename: str,
+    session_id: str,
+    device_id: str,
+    source: str,
+    background_tasks: BackgroundTasks,
+    language: Optional[str] = None,
+    voice_override: Optional[str] = None,
+) -> VoicePipelineResult:
+    """Validate WAV, run STT+LLM+TTS off the event loop, and persist DB updates in background."""
+    validate_wav_audio(audio_bytes)
+    runtime_cfg = get_effective_config(db)
+    history = get_recent_history(
+        db,
+        session_id=session_id,
+        memory_window=runtime_cfg.memory_window,
+    )
+
+    try:
+        result = await run_in_threadpool(
+            _run_voice_network_pipeline,
+            audio_bytes,
+            filename,
+            session_id,
+            device_id,
+            runtime_cfg,
+            history,
+            language,
+            voice_override,
+        )
+    except HTTPException:
+        if source == "voice":
+            upsert_device_status(db, device_id=device_id, state="error", mood="ERROR")
+        raise
+    except Exception as exc:
+        if source == "voice":
+            upsert_device_status(db, device_id=device_id, state="error", mood="ERROR")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Voice processing pipeline error: {exc}",
+        ) from exc
+
+    background_tasks.add_task(
+        _persist_voice_turn_background,
+        session_id=result.session_id,
+        device_id=result.device_id,
+        user_text=result.transcript,
+        assistant_text=result.answer,
+        source=source,
+        mood=result.mood,
+        processing_ms=result.processing_ms,
+        stt_ms=result.stt_ms,
+        llm_ms=result.llm_ms,
+        tts_ms=result.tts_ms,
+        language=language,
+    )
+    return result
+
+
 @router.post("/robot/ask")
 async def robot_ask(
+    background_tasks: BackgroundTasks,
     audio: UploadFile = File(...),
     session_id: str = Form(...),
     device_id: str = Form(...),
@@ -258,13 +330,14 @@ async def robot_ask(
     cleaned_device = device_id.strip() or "ultron-esp32-01"
     audio_bytes = await audio.read()
 
-    result = _execute_voice_pipeline(
+    result = await _execute_voice_pipeline_async(
         db=db,
         audio_bytes=audio_bytes,
         filename=audio.filename or "robot_audio.wav",
         session_id=cleaned_session,
         device_id=cleaned_device,
         source="voice",
+        background_tasks=background_tasks,
     )
 
     headers = {
@@ -460,12 +533,13 @@ async def voice_lab_transcribe(
     audio_bytes = await audio.read()
     meta = validate_wav_audio(audio_bytes)
     runtime_cfg = get_effective_config(db)
-    res = transcribe_wav_audio(
-        audio_bytes=audio_bytes,
-        model=runtime_cfg.stt_model,
-        filename=audio.filename or "voice_lab.wav",
-        language=language,
-        provider=runtime_cfg.provider,
+    res = await run_in_threadpool(
+        transcribe_wav_audio,
+        audio_bytes,
+        runtime_cfg.stt_model,
+        audio.filename or "voice_lab.wav",
+        language,
+        runtime_cfg.provider,
     )
     return {
         "transcript": res.text,
@@ -481,6 +555,7 @@ async def voice_lab_transcribe(
 
 @router.post("/voice-lab/ask")
 async def voice_lab_ask(
+    background_tasks: BackgroundTasks,
     audio: UploadFile = File(...),
     session_id: Optional[str] = Form(default=None),
     voice: Optional[str] = Form(default=None),
@@ -493,13 +568,14 @@ async def voice_lab_ask(
     audio_bytes = await audio.read()
     resolved_session = (session_id or "").strip() or f"web-{uuid.uuid4().hex[:12]}"
 
-    result = _execute_voice_pipeline(
+    result = await _execute_voice_pipeline_async(
         db=db,
         audio_bytes=audio_bytes,
         filename=audio.filename or "browser_voice.wav",
         session_id=resolved_session,
         device_id="web-dashboard",
         source="voice_lab",
+        background_tasks=background_tasks,
         language=language,
         voice_override=voice,
     )

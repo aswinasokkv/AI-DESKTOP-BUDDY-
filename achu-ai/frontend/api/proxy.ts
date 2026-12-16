@@ -102,14 +102,36 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       body: bodyBuffer && bodyBuffer.length > 0 ? bodyBuffer : undefined,
     });
 
-    const arrayBuf = await upstream.arrayBuffer();
-    const outBuffer = Buffer.from(arrayBuf);
-
     res.statusCode = upstream.status;
     upstream.headers.forEach((value, key) => {
       if (RESPONSE_SKIP_HEADERS.has(key.toLowerCase())) return;
       res.setHeader(key, value);
     });
+
+    const contentType = (upstream.headers.get("content-type") || "").toLowerCase();
+    if (
+      upstream.body &&
+      (contentType.includes("text/event-stream") ||
+        contentType.includes("application/octet-stream"))
+    ) {
+      if (contentType.includes("text/event-stream")) {
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.setHeader("X-Accel-Buffering", "no");
+      }
+      const reader = upstream.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          res.write(Buffer.from(value));
+        }
+      }
+      res.end();
+      return;
+    }
+
+    const arrayBuf = await upstream.arrayBuffer();
+    const outBuffer = Buffer.from(arrayBuf);
     res.setHeader("Content-Length", String(outBuffer.length));
     res.end(outBuffer);
   } catch (err) {
