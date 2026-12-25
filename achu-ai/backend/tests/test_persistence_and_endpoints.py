@@ -636,6 +636,11 @@ def test_deskbot_command_queue_polling_and_device_tts(client, monkeypatch) -> No
     assert [p["value"] for p in polled[:4]] == ["laughing", "hearts", "robo_boogie", "Good morning!"]
     assert polled[4]["has_command"] is False
 
+    # Polling commands must keep robot marked online with a fresh heartbeat
+    st_after_poll = client.get("/api/robot/status").json()
+    assert st_after_poll["robot"]["online"] is True
+    assert st_after_poll["robot"]["state"] == "idle"
+
     # Device TTS endpoint requires device token and returns raw 16kHz PCM
     unauth_tts = client.post("/api/robot/device-tts", json={"text": "Good morning!"})
     assert unauth_tts.status_code == 401

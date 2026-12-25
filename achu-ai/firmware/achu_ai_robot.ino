@@ -55,17 +55,31 @@
 // ======================================================
 //                  ULTRON AI CONFIGURATION
 // ======================================================
+// Optional local secrets.h (gitignored) overrides defaults below automatically
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
 
-const char* WIFI_SSID     = "YOUR_NEW_WIFI_NAME";
-const char* WIFI_PASSWORD = "YOUR_NEW_WIFI_PASSWORD";
+#ifndef ULTRON_WIFI_SSID
+#define ULTRON_WIFI_SSID     "YOUR_NEW_WIFI_NAME"
+#endif
+#ifndef ULTRON_WIFI_PASSWORD
+#define ULTRON_WIFI_PASSWORD "YOUR_NEW_WIFI_PASSWORD"
+#endif
+#ifndef ULTRON_DEVICE_TOKEN
+#define ULTRON_DEVICE_TOKEN  "YOUR_NEW_DEVICE_TOKEN"
+#endif
 
-const char* BACKEND_URL        = "https://ultron-ai-backend-78g2.onrender.com";
-const char* AUDIO_ENDPOINT     = "/api/robot/ask";
+const char* WIFI_SSID     = ULTRON_WIFI_SSID;
+const char* WIFI_PASSWORD = ULTRON_WIFI_PASSWORD;
+
+const char* BACKEND_URL         = "https://ultron-ai-backend-78g2.onrender.com";
+const char* AUDIO_ENDPOINT      = "/api/robot/ask";
 const char* DEVICE_TTS_ENDPOINT = "/api/robot/device-tts";
-const char* STATUS_ENDPOINT    = "/api/robot/status-update";
-const char* COMMANDS_ENDPOINT  = "/api/robot/commands/next";
+const char* STATUS_ENDPOINT     = "/api/robot/status-update";
+const char* COMMANDS_ENDPOINT   = "/api/robot/commands/next";
 
-const char* DEVICE_TOKEN     = "YOUR_NEW_DEVICE_TOKEN";
+const char* DEVICE_TOKEN     = ULTRON_DEVICE_TOKEN;
 const char* DEVICE_ID        = "ultron-esp32-01";
 const char* SESSION_ID       = "ultron-esp32-01";
 const char* MDNS_HOSTNAME    = "ultron";
@@ -106,8 +120,8 @@ const char* FIRMWARE_VERSION = "4.1.0-s3";
 #define AUDIO_CHUNK    256
 
 // Timing intervals (ms)
-#define HEARTBEAT_INTERVAL_MS    25000UL
-#define COMMAND_POLL_INTERVAL_MS 2500UL
+#define HEARTBEAT_INTERVAL_MS    20000UL
+#define COMMAND_POLL_INTERVAL_MS 4000UL
 #define BLINK_INTERVAL_MS        4200UL
 #define DANCE_FRAME_INTERVAL_MS  260UL
 
@@ -1124,16 +1138,19 @@ bool speakTextViaCloud(const String& text) {
 //     CLOUD HEARTBEAT & REMOTE COMMAND POLLING
 // ======================================================
 
-void sendStatusHeartbeat(const char* stateStr) {
-  if (WiFi.status() != WL_CONNECTED) return;
+bool sendStatusHeartbeat(const char* stateStr, uint16_t timeoutMs = 10000) {
+  if (WiFi.status() != WL_CONNECTED) return false;
 
   HTTPClient http;
   WiFiClientSecure client;
   client.setInsecure();
-  http.setTimeout(8000);
+  http.setTimeout(timeoutMs);
 
   String url = String(BACKEND_URL) + STATUS_ENDPOINT;
-  if (!http.begin(client, url)) return;
+  if (!http.begin(client, url)) {
+    Serial0.println("HEARTBEAT BEGIN FAILED");
+    return false;
+  }
 
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-Device-Token", DEVICE_TOKEN);
@@ -1154,8 +1171,13 @@ void sendStatusHeartbeat(const char* stateStr) {
   payload += "\"display_model\":\"GC9A01A 240x240\"";
   payload += "}";
 
-  http.POST(payload);
+  int code = http.POST(payload);
+  Serial0.printf("HEARTBEAT HTTP: %d\n", code);
+  if (code != 200) {
+    Serial0.println("HEARTBEAT ERR: " + http.getString());
+  }
   http.end();
+  return code == 200;
 }
 
 void pollCloudCommands() {
@@ -1191,6 +1213,8 @@ void pollCloudCommands() {
         pendingSayText = cmdVal;
       }
     }
+  } else if (code != 200) {
+    Serial0.printf("CMD POLL HTTP: %d\n", code);
   }
   http.end();
 }
@@ -1390,7 +1414,12 @@ void setup() {
   activeEyeColor = COL_MINT;
   currentState = IDLE;
   redrawCurrentFace();
-  sendStatusHeartbeat("idle");
+
+  // Send boot heartbeat (with 1 retry for Render Free-tier cold starts)
+  if (!sendStatusHeartbeat("idle", 25000)) {
+    delay(1500);
+    sendStatusHeartbeat("idle", 25000);
+  }
   lastHeartbeatMs = millis();
 
   Serial0.println("==========================");

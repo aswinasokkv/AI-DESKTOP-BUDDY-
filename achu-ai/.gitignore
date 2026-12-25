@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+secrets.h
 .venv/
 venv/
 __pycache__/

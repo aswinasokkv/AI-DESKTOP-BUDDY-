@@ -641,10 +641,47 @@ def poll_next_robot_command(
     _token: str = Depends(require_device_auth),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Device-authenticated endpoint polled by ESP32-S3 to fetch and acknowledge next pending command."""
+    """Device-authenticated endpoint polled by ESP32-S3 to fetch next command and refresh online heartbeat."""
     cleaned_device = device_id.strip() or "ultron-esp32-01"
     now = utcnow()
     cutoff = now - timedelta(seconds=COMMAND_TTL_SECONDS)
+
+    # Keep device online status fresh whenever the ESP32-S3 polls for commands
+    device = db.query(DeviceStatus).filter(DeviceStatus.device_id == cleaned_device).first()
+    became_online = False
+    if device is None:
+        device = DeviceStatus(
+            device_id=cleaned_device,
+            state="idle",
+            mood="IDLE",
+            face="neutral",
+            extra="none",
+            dance="stop",
+            eye_color="#6EE7B7",
+            sample_rate=16000,
+            mic_status="INMP441 ready",
+            speaker_status="MAX98357A ready",
+            mcu_board="ESP32-S3",
+            display_model="GC9A01A 240x240",
+            last_heartbeat=now,
+        )
+        db.add(device)
+        became_online = True
+    else:
+        was_offline = device.state == "offline"
+        if device.last_heartbeat is None:
+            became_online = True
+        else:
+            hb = device.last_heartbeat
+            if hb.tzinfo is None:
+                hb = hb.replace(tzinfo=timezone.utc)
+            if (now - hb).total_seconds() > get_settings().robot_heartbeat_ttl_seconds:
+                became_online = True
+        if was_offline:
+            device.state = "idle"
+            became_online = True
+        device.last_heartbeat = now
+        device.updated_at = now
 
     # Expire stale commands so a freshly booted robot does not replay old clicks
     stale = (
@@ -669,14 +706,28 @@ def poll_next_robot_command(
         .first()
     )
 
-    if cmd is None:
-        if stale:
-            db.commit()
-        return {"has_command": False}
+    if cmd is not None:
+        cmd.status = "dispatched"
+        cmd.dispatched_at = now
 
-    cmd.status = "dispatched"
-    cmd.dispatched_at = now
     db.commit()
+
+    if became_online:
+        realtime_bus.publish(
+            "robot_status",
+            {
+                "device_id": cleaned_device,
+                "state": device.state,
+                "mood": device.mood,
+                "face": device.face,
+                "extra": device.extra,
+                "dance": device.dance,
+                "last_heartbeat": now.isoformat(),
+            },
+        )
+
+    if cmd is None:
+        return {"has_command": False}
 
     return {
         "has_command": True,

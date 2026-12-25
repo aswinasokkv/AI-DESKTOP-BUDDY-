@@ -134,7 +134,7 @@ class Settings(BaseSettings):
     # Security & telemetry
     rate_limit_requests: int = Field(default=60, ge=1)
     rate_limit_window_seconds: int = Field(default=60, ge=1)
-    robot_heartbeat_ttl_seconds: int = Field(default=45, ge=5)
+    robot_heartbeat_ttl_seconds: int = Field(default=65, ge=5)
     cors_origins: str = Field(
         default="http://localhost:5173,http://127.0.0.1:5173"
     )
