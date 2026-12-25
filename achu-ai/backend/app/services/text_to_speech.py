@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import logging
 import re
+import threading
 import time
 from dataclasses import dataclass
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Tuple
 
 import edge_tts
 import httpx
@@ -15,14 +17,150 @@ from fastapi import HTTPException, status
 from openai import OpenAIError
 
 from app.config import get_settings
-from app.security.authentication import redact_secrets
+from app.security.authentication import mask_token, redact_secrets
 from app.services.audio_converter import convert_audio_to_pcm
 from app.services.http_pool import get_http_client
 from app.services.runtime_config import get_openai_client
 
+logger = logging.getLogger("achu_ai.tts")
+
 _MALAYALAM_RE = re.compile(r"[\u0D00-\u0D7F]")
 _AUDIO_TAG_RE = re.compile(r"\[[a-zA-Z\s_-]{2,28}\]")
+_KEY_POOL_LOCK = threading.Lock()
 _PCM_BLOCKED_KEYS: set[str] = set()
+# Maps api_key -> (cooldown_until_monotonic, reason)
+_EXHAUSTED_KEYS: Dict[str, Tuple[float, str]] = {}
+_PREFERRED_KEY: str = ""
+
+_QUOTA_COOLDOWN_SECONDS = 6 * 3600.0
+_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+
+_QUOTA_ERROR_MARKERS = (
+    "quota_exceeded",
+    "exceeds your quota",
+    "character_limit",
+    "insufficient_credits",
+    "insufficient credit",
+    "out of credits",
+    "credit",
+    "invalid_api_key",
+    "detected_unusual_activity",
+    "account_suspended",
+    "free_tier_disabled",
+)
+
+
+class _ElevenLabsPoolExhaustedError(RuntimeError):
+    """Raised internally when all configured ElevenLabs API keys are exhausted or rejected."""
+
+
+def reset_elevenlabs_key_pool() -> None:
+    """Clear cached ElevenLabs key exhaustion states and preferred key pointer."""
+    global _PREFERRED_KEY
+    with _KEY_POOL_LOCK:
+        _EXHAUSTED_KEYS.clear()
+        _PCM_BLOCKED_KEYS.clear()
+        _PREFERRED_KEY = ""
+
+
+def _prune_expired_cooldowns_locked(now: float) -> None:
+    expired = [k for k, (until, _reason) in _EXHAUSTED_KEYS.items() if now >= until]
+    for k in expired:
+        _EXHAUSTED_KEYS.pop(k, None)
+
+
+def _mark_key_exhausted(api_key: str, reason: str, cooldown_seconds: float) -> None:
+    now = time.monotonic()
+    with _KEY_POOL_LOCK:
+        _EXHAUSTED_KEYS[api_key] = (now + cooldown_seconds, reason)
+    logger.warning(
+        "ElevenLabs key %s marked unavailable (%s); rotating to next key.",
+        mask_token(api_key),
+        reason,
+    )
+
+
+def _get_ordered_candidate_keys(keys: List[str]) -> List[str]:
+    """Return available keys starting with preferred key, followed by any cooled-down keys last."""
+    if not keys:
+        return []
+    now = time.monotonic()
+    with _KEY_POOL_LOCK:
+        _prune_expired_cooldowns_locked(now)
+        preferred = _PREFERRED_KEY
+        available = [k for k in keys if k not in _EXHAUSTED_KEYS]
+        exhausted = [k for k in keys if k in _EXHAUSTED_KEYS]
+
+    if preferred in available:
+        idx = available.index(preferred)
+        available = available[idx:] + available[:idx]
+    # Only try available keys; if all are marked exhausted, retry all in order in case credits were topped up
+    return available if available else exhausted
+
+
+def get_elevenlabs_pool_status() -> dict:
+    """Return non-secret status summary for all configured ElevenLabs API keys."""
+    settings = get_settings()
+    keys = settings.elevenlabs_api_key_list
+    now = time.monotonic()
+    with _KEY_POOL_LOCK:
+        _prune_expired_cooldowns_locked(now)
+        preferred = _PREFERRED_KEY
+        exhausted_snapshot = dict(_EXHAUSTED_KEYS)
+
+    active_idx = -1
+    if preferred in keys and preferred not in exhausted_snapshot:
+        active_idx = keys.index(preferred)
+    else:
+        for i, key in enumerate(keys):
+            if key not in exhausted_snapshot:
+                active_idx = i
+                break
+
+    key_entries = []
+    available_count = 0
+    for i, key in enumerate(keys):
+        if key in exhausted_snapshot:
+            until, reason = exhausted_snapshot[key]
+            key_entries.append(
+                {
+                    "index": i + 1,
+                    "masked": mask_token(key),
+                    "status": "exhausted",
+                    "reason": reason,
+                    "retry_in_seconds": max(0, int(until - now)),
+                }
+            )
+        else:
+            available_count += 1
+            key_entries.append(
+                {
+                    "index": i + 1,
+                    "masked": mask_token(key),
+                    "status": "active" if i == active_idx else "standby",
+                    "reason": None,
+                    "retry_in_seconds": 0,
+                }
+            )
+
+    return {
+        "total_keys": len(keys),
+        "available_keys": available_count,
+        "exhausted_keys": len(keys) - available_count,
+        "active_key_index": active_idx + 1 if active_idx >= 0 else None,
+        "active_key_masked": mask_token(keys[active_idx]) if active_idx >= 0 else "",
+        "edge_fallback_ready": True,
+        "keys": key_entries,
+    }
+
+
+def _is_quota_or_auth_error(status_code: int, body_text: str) -> bool:
+    if status_code in (401, 429):
+        return True
+    lower = (body_text or "").lower()
+    if any(marker in lower for marker in _QUOTA_ERROR_MARKERS):
+        return True
+    return False
 
 _OPENAI_VOICES = {
     "alloy",
@@ -181,8 +319,10 @@ def _synthesize_elevenlabs_audio(
     model_id: str,
     emotion: str,
 ) -> tuple[bytes, str]:
+    global _PREFERRED_KEY
     settings = get_settings()
-    if not settings.elevenlabs_configured:
+    all_keys = settings.elevenlabs_api_key_list
+    if not all_keys:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="ELEVENLABS_API_KEY is not configured on the backend server.",
@@ -208,60 +348,95 @@ def _synthesize_elevenlabs_audio(
 
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{resolved_voice_id}"
     http_client = get_http_client()
-    headers = {
-        "xi-api-key": settings.elevenlabs_api_key.strip(),
-        "Content-Type": "application/json",
-    }
     body = {
         "text": formatted_text,
         "model_id": resolved_model_id,
         "voice_settings": voice_settings,
     }
 
-    # Prefer direct 16kHz mono s16le PCM to skip FFmpeg transcoding overhead; fall back to MP3 if restricted
-    api_key = settings.elevenlabs_api_key.strip()
-    key_fingerprint = api_key[:12]
-    formats = (
-        ("mp3_44100_128",)
-        if key_fingerprint in _PCM_BLOCKED_KEYS
-        else ("pcm_16000", "mp3_44100_128")
-    )
-    for out_fmt in formats:
-        params: dict = {"output_format": out_fmt}
-        if not is_v3_or_v4:
-            params["optimize_streaming_latency"] = 4
-        try:
-            resp = http_client.post(
-                url,
-                params=params,
-                headers=headers,
-                json=body,
-                timeout=min(settings.openai_timeout_seconds, 20.0),
-            )
-        except httpx.HTTPError as exc:
+    candidate_keys = _get_ordered_candidate_keys(all_keys)
+    last_error_detail = "ElevenLabs TTS failed."
+
+    for api_key in candidate_keys:
+        headers = {
+            "xi-api-key": api_key,
+            "Content-Type": "application/json",
+        }
+        key_fingerprint = api_key[:16]
+        with _KEY_POOL_LOCK:
+            pcm_blocked = key_fingerprint in _PCM_BLOCKED_KEYS
+        formats = ("mp3_44100_128",) if pcm_blocked else ("pcm_16000", "mp3_44100_128")
+
+        rotate_next_key = False
+        for out_fmt in formats:
+            params: dict = {"output_format": out_fmt}
+            if not is_v3_or_v4:
+                params["optimize_streaming_latency"] = 4
+            try:
+                resp = http_client.post(
+                    url,
+                    params=params,
+                    headers=headers,
+                    json=body,
+                    timeout=min(settings.openai_timeout_seconds, 20.0),
+                )
+            except httpx.HTTPError as exc:
+                last_error_detail = f"ElevenLabs network error: {redact_secrets(str(exc))}"
+                rotate_next_key = True
+                break
+
+            if resp.status_code == 200 and resp.content:
+                with _KEY_POOL_LOCK:
+                    _PREFERRED_KEY = api_key
+                    _EXHAUSTED_KEYS.pop(api_key, None)
+                return resp.content, out_fmt
+
+            resp_text = resp.text[:400] if resp.text else ""
+            detail_msg = redact_secrets(resp_text)
+            last_error_detail = f"ElevenLabs TTS API failed ({resp.status_code}): {detail_msg}"
+
+            # If quota/credits/auth failed, mark key exhausted and immediately switch to next key
+            if _is_quota_or_auth_error(resp.status_code, resp_text):
+                cooldown = (
+                    _RATE_LIMIT_COOLDOWN_SECONDS
+                    if resp.status_code == 429 and "quota" not in resp_text.lower()
+                    else _QUOTA_COOLDOWN_SECONDS
+                )
+                reason = (
+                    f"HTTP {resp.status_code} quota/credits exhausted"
+                    if resp.status_code in (401, 402, 403, 400) or "quota" in resp_text.lower()
+                    else "HTTP 429 rate limited"
+                )
+                _mark_key_exhausted(api_key, reason, cooldown)
+                rotate_next_key = True
+                break
+
+            # On free tier, pcm_16000 may be blocked due to output format tier; retry MP3 on same key
+            if out_fmt == "pcm_16000" and resp.status_code in (400, 402, 403):
+                with _KEY_POOL_LOCK:
+                    _PCM_BLOCKED_KEYS.add(key_fingerprint)
+                continue
+
+            # If MP3 also fails with 402/403 (e.g. payment/tier/quota), rotate key
+            if resp.status_code in (401, 402, 403, 429):
+                _mark_key_exhausted(api_key, f"HTTP {resp.status_code}", _QUOTA_COOLDOWN_SECONDS)
+                rotate_next_key = True
+                break
+
+            if resp.status_code >= 500:
+                rotate_next_key = True
+                break
+
+            # Non-recoverable 400 (e.g. bad voice ID or invalid request)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"ElevenLabs network error: {redact_secrets(str(exc))}",
-            ) from exc
+                detail=last_error_detail,
+            )
 
-        if resp.status_code == 200 and resp.content:
-            return resp.content, out_fmt
-
-        if out_fmt == "pcm_16000" and resp.status_code in (400, 402, 403):
-            _PCM_BLOCKED_KEYS.add(key_fingerprint)
+        if rotate_next_key:
             continue
 
-        if resp.status_code >= 400:
-            detail_msg = redact_secrets(resp.text[:300])
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"ElevenLabs TTS API failed ({resp.status_code}): {detail_msg}",
-            )
-
-    raise HTTPException(
-        status_code=status.HTTP_502_BAD_GATEWAY,
-        detail="ElevenLabs returned empty audio.",
-    )
+    raise _ElevenLabsPoolExhaustedError(last_error_detail)
 
 
 def synthesize_speech_pcm(
@@ -296,19 +471,26 @@ def synthesize_speech_pcm(
         target_voice = (
             voice if (voice and voice not in _OPENAI_VOICES and not voice.endswith("Neural")) else settings.elevenlabs_voice_id
         )
-        raw_audio, out_fmt = _synthesize_elevenlabs_audio(cleaned, target_voice, model, resolved_emotion)
-        if out_fmt == "pcm_16000":
-            pcm_bytes = raw_audio[: len(raw_audio) - (len(raw_audio) % 2)]
-        else:
-            pcm_bytes = convert_audio_to_pcm(raw_audio, input_format="mp3")
-        latency_ms = int((time.perf_counter() - started) * 1000)
-        return TTSResult(
-            pcm_bytes=pcm_bytes,
-            model=model,
-            voice=target_voice,
-            emotion=resolved_emotion,
-            latency_ms=latency_ms,
-        )
+        try:
+            raw_audio, out_fmt = _synthesize_elevenlabs_audio(cleaned, target_voice, model, resolved_emotion)
+            if out_fmt == "pcm_16000":
+                pcm_bytes = raw_audio[: len(raw_audio) - (len(raw_audio) % 2)]
+            else:
+                pcm_bytes = convert_audio_to_pcm(raw_audio, input_format="mp3")
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            return TTSResult(
+                pcm_bytes=pcm_bytes,
+                model=model,
+                voice=target_voice,
+                emotion=resolved_emotion,
+                latency_ms=latency_ms,
+            )
+        except _ElevenLabsPoolExhaustedError as exc:
+            logger.warning(
+                "All ElevenLabs API keys exhausted (%s); automatically falling back to edge-tts.",
+                exc,
+            )
+            use_edge_tts = True
 
     plain_text = _strip_audio_tags(cleaned)
 

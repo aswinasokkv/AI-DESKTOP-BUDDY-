@@ -5,6 +5,8 @@ import type {
   ConversationDetail,
   ConversationSummary,
   HealthResponse,
+  RobotCommandPayload,
+  RobotCommandResponse,
   RobotStatusResponse,
   RuntimeSettingsResponse,
   VoiceLabAskResponse,
@@ -82,6 +84,18 @@ export const api = {
   getHealth: () => requestJson<HealthResponse>("/api/health"),
 
   getRobotStatus: () => requestJson<RobotStatusResponse>("/api/robot/status"),
+
+  sendRobotCommand: (payload: RobotCommandPayload) =>
+    requestJson<RobotCommandResponse>("/api/robot/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  resetElevenLabsPool: () =>
+    requestJson<RuntimeSettingsResponse>("/api/settings/elevenlabs/reset", {
+      method: "POST",
+    }),
 
   getAnalytics: () => requestJson<AnalyticsResponse>("/api/analytics"),
 

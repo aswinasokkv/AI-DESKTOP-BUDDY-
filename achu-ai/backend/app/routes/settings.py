@@ -19,6 +19,7 @@ from app.database.database import get_db
 from app.database.models import AppSetting
 from app.security.authentication import hash_token, mask_token, require_dashboard_auth
 from app.services.runtime_config import get_effective_config
+from app.services.text_to_speech import get_elevenlabs_pool_status, reset_elevenlabs_key_pool
 
 router = APIRouter(prefix="/api", tags=["settings"])
 
@@ -69,6 +70,7 @@ def _serialize_settings(db: Session) -> dict:
         "openai_configured": settings.ai_configured,
         "device_auth_configured": device_auth_configured,
         "device_token_masked": device_token_masked,
+        "elevenlabs_pool": get_elevenlabs_pool_status(),
         "options": {
             "stt_models": SUPPORTED_STT_MODELS,
             "chat_models": SUPPORTED_CHAT_MODELS,
@@ -122,4 +124,14 @@ def update_runtime_settings(
         _upsert_setting(db, "device_token_mask", mask_token(raw_token))
 
     db.commit()
+    return _serialize_settings(db)
+
+
+@router.post("/settings/elevenlabs/reset")
+def reset_elevenlabs_pool(
+    _dash: None = Depends(require_dashboard_auth),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Clear ElevenLabs key cooldowns so all configured API keys can be retried."""
+    reset_elevenlabs_key_pool()
     return _serialize_settings(db)

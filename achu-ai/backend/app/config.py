@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     openai_api_key: str = Field(default="")
     gemini_api_key: str = Field(default="")
     elevenlabs_api_key: str = Field(default="")
+    elevenlabs_api_keys: str = Field(default="")
     serper_api_key: str = Field(default="")
     elevenlabs_voice_id: str = Field(default="JBFqnCBsd6RMkjVDRZzb")
     elevenlabs_model_id: str = Field(default="eleven_turbo_v2_5")
@@ -157,8 +158,24 @@ class Settings(BaseSettings):
         return bool(self.gemini_api_key and self.gemini_api_key.strip())
 
     @property
+    def elevenlabs_api_key_list(self) -> List[str]:
+        """Return deduplicated ordered list of ElevenLabs API keys from ELEVENLABS_API_KEYS and ELEVENLABS_API_KEY."""
+        seen: set[str] = set()
+        keys: List[str] = []
+        for raw_source in (self.elevenlabs_api_keys, self.elevenlabs_api_key):
+            if not raw_source:
+                continue
+            normalized = raw_source.replace("\n", ",").replace(";", ",")
+            for item in normalized.split(","):
+                cleaned = item.strip().strip('"').strip("'")
+                if cleaned and cleaned not in seen:
+                    seen.add(cleaned)
+                    keys.append(cleaned)
+        return keys
+
+    @property
     def elevenlabs_configured(self) -> bool:
-        return bool(self.elevenlabs_api_key and self.elevenlabs_api_key.strip())
+        return bool(self.elevenlabs_api_key_list)
 
     @property
     def search_configured(self) -> bool:

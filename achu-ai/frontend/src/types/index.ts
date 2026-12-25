@@ -3,6 +3,7 @@ export type RobotState =
   | "listening"
   | "thinking"
   | "speaking"
+  | "dancing"
   | "offline"
   | "error"
   | "sleepy"
@@ -14,8 +15,99 @@ export type RobotMood =
   | "THINKING"
   | "SPEAKING"
   | "HAPPY"
+  | "SAD"
+  | "ANGRY"
+  | "SURPRISED"
+  | "LOVE"
+  | "WINK"
+  | "CURIOUS"
+  | "HEARTS"
+  | "STARS"
+  | "LAUGHING"
+  | "CRYING"
+  | "DIZZY"
+  | "SQUINT"
+  | "EYEROLL"
+  | "GLITCH"
   | "ERROR"
   | "SLEEPY";
+
+export type DeskbotFace =
+  | "neutral"
+  | "happy"
+  | "sad"
+  | "angry"
+  | "surprised"
+  | "sleepy"
+  | "love"
+  | "wink"
+  | "curious"
+  | "hearts"
+  | "stars"
+  | "laughing"
+  | "crying"
+  | "dizzy"
+  | "squint"
+  | "eyeroll"
+  | "glitch"
+  | "listening"
+  | "thinking"
+  | "speaking"
+  | "error";
+
+export type DeskbotExtra =
+  | "hearts"
+  | "question"
+  | "exclaim"
+  | "sweat"
+  | "zzz"
+  | "notes"
+  | "blush"
+  | "none";
+
+export type DeskbotDance =
+  | "robo_boogie"
+  | "happy_bounce"
+  | "moon_sway"
+  | "surprise_me"
+  | "stop";
+
+export interface ElevenLabsKeyEntry {
+  index: number;
+  masked: string;
+  status: "active" | "standby" | "exhausted";
+  reason: string | null;
+  retry_in_seconds: number;
+}
+
+export interface ElevenLabsPoolStatus {
+  total_keys: number;
+  available_keys: number;
+  exhausted_keys: number;
+  active_key_index: number | null;
+  active_key_masked: string;
+  edge_fallback_ready: boolean;
+  keys: ElevenLabsKeyEntry[];
+}
+
+export interface RobotCommandPayload {
+  device_id?: string;
+  command_type: "face" | "extra" | "dance" | "say" | "eye_color";
+  value: string;
+  extra?: string;
+}
+
+export interface RobotCommandResponse {
+  ok: boolean;
+  command_id: number;
+  device_id: string;
+  command_type: string;
+  value: string;
+  face: DeskbotFace;
+  extra: DeskbotExtra;
+  dance: DeskbotDance;
+  eye_color: string;
+}
 
 export type DashboardSection =
   | "overview"
@@ -37,6 +129,7 @@ export interface HealthResponse {
   device_auth_configured: boolean;
   ffmpeg_available: boolean;
   database_ok: boolean;
+  elevenlabs_pool?: ElevenLabsPoolStatus;
   models: {
     stt: string;
     chat: string;
@@ -54,6 +147,10 @@ export interface RobotStatusResponse {
     device_id: string;
     state: RobotState;
     mood: RobotMood;
+    face?: DeskbotFace;
+    extra?: DeskbotExtra;
+    dance?: DeskbotDance;
+    eye_color?: string;
     last_heartbeat: string | null;
     last_interaction: string | null;
     wifi_rssi: number | null;
@@ -62,6 +159,8 @@ export interface RobotStatusResponse {
     mic_status: string;
     speaker_status: string;
     firmware_version: string | null;
+    mcu_board?: string | null;
+    display_model?: string | null;
   };
   metrics: {
     total_questions: number;
@@ -179,6 +278,7 @@ export interface RuntimeSettingsResponse {
   openai_configured: boolean;
   device_auth_configured: boolean;
   device_token_masked: string;
+  elevenlabs_pool?: ElevenLabsPoolStatus;
   options: {
     stt_models: string[];
     chat_models: string[];

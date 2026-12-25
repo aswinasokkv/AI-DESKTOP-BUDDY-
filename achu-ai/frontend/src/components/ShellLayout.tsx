@@ -253,7 +253,7 @@ export function ShellLayout({
                   Welcome, <span className="text-[#DFC5FE]">Commander</span>
                 </h1>
                 <p className="text-xs text-zinc-400 sm:text-sm">
-                  ESP32-C3 voice assistant telemetry & neural cloud controls.
+                  ESP32-S3 GC9A01A deskbot controls & neural cloud telemetry.
                 </p>
               </div>
 

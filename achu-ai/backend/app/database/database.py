@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Generator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -72,11 +72,35 @@ def reset_engine() -> None:
     _SessionLocal = None
 
 
+def _ensure_device_status_columns(engine: Engine) -> None:
+    """Safely add newly introduced Deskbot columns on existing SQLite/Postgres databases."""
+    inspector = inspect(engine)
+    if "device_statuses" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("device_statuses")}
+    additions = [
+        ("face", "VARCHAR(32) NOT NULL DEFAULT 'neutral'"),
+        ("extra", "VARCHAR(32) NOT NULL DEFAULT 'none'"),
+        ("dance", "VARCHAR(32) NOT NULL DEFAULT 'stop'"),
+        ("eye_color", "VARCHAR(32) NOT NULL DEFAULT '#6EE7B7'"),
+        ("mcu_board", "VARCHAR(64)"),
+        ("display_model", "VARCHAR(64)"),
+    ]
+    missing = [(name, ddl) for name, ddl in additions if name not in existing]
+    if not missing:
+        return
+    with engine.begin() as conn:
+        for name, ddl in missing:
+            conn.execute(text(f"ALTER TABLE device_statuses ADD COLUMN {name} {ddl}"))
+
+
 def init_db() -> None:
-    """Create all database tables if they do not exist."""
+    """Create all database tables if they do not exist and apply additive column migrations."""
     import app.database.models  # noqa: F401
 
-    Base.metadata.create_all(bind=get_engine())
+    engine = get_engine()
+    Base.metadata.create_all(bind=engine)
+    _ensure_device_status_columns(engine)
 
 
 def get_db() -> Generator[Session, None, None]:

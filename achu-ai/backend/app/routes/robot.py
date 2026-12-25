@@ -8,7 +8,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 from urllib.parse import quote
 
@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database.database import get_db, get_session_factory
-from app.database.models import ConversationSession, DeviceStatus, Message
+from app.database.models import ConversationSession, DeviceStatus, Message, RobotCommand, utcnow
 from app.routes.conversations import get_analytics
 from app.routes.health import get_uptime_seconds, health_check
 from app.routes.settings import get_runtime_settings
@@ -61,6 +61,7 @@ VALID_ROBOT_STATES = {
     "error",
     "sleepy",
     "happy",
+    "dancing",
 }
 
 STATE_TO_MOOD = {
@@ -71,10 +72,78 @@ STATE_TO_MOOD = {
     "happy": "HAPPY",
     "error": "ERROR",
     "sleepy": "SLEEPY",
+    "dancing": "HAPPY",
     "offline": "IDLE",
 }
 
-VALID_MOODS = {"IDLE", "LISTENING", "THINKING", "SPEAKING", "HAPPY", "ERROR", "SLEEPY"}
+VALID_FACES = {
+    "neutral",
+    "happy",
+    "sad",
+    "angry",
+    "surprised",
+    "sleepy",
+    "love",
+    "wink",
+    "curious",
+    "hearts",
+    "stars",
+    "laughing",
+    "crying",
+    "dizzy",
+    "squint",
+    "eyeroll",
+    "glitch",
+    "listening",
+    "thinking",
+    "speaking",
+    "error",
+}
+
+VALID_EXTRAS = {
+    "hearts",
+    "question",
+    "exclaim",
+    "sweat",
+    "zzz",
+    "notes",
+    "blush",
+    "none",
+}
+
+VALID_DANCES = {
+    "robo_boogie",
+    "happy_bounce",
+    "moon_sway",
+    "surprise_me",
+    "stop",
+}
+
+VALID_MOODS = {
+    "IDLE",
+    "LISTENING",
+    "THINKING",
+    "SPEAKING",
+    "HAPPY",
+    "SAD",
+    "ANGRY",
+    "SURPRISED",
+    "LOVE",
+    "WINK",
+    "CURIOUS",
+    "HEARTS",
+    "STARS",
+    "LAUGHING",
+    "CRYING",
+    "DIZZY",
+    "SQUINT",
+    "EYEROLL",
+    "GLITCH",
+    "ERROR",
+    "SLEEPY",
+}
+
+COMMAND_TTL_SECONDS = 120
 
 
 class TextToSpeechRequest(BaseModel):
@@ -87,8 +156,17 @@ class TextToSpeechRequest(BaseModel):
     instructions: Optional[str] = Field(default=None, max_length=500)
 
 
+class RobotCommandRequest(BaseModel):
+    """Remote deskbot command sent from the web control center to the ESP32-S3."""
+
+    device_id: str = Field(default="ultron-esp32-01", min_length=1, max_length=128)
+    command_type: Literal["face", "extra", "dance", "say", "eye_color"]
+    value: str = Field(..., min_length=1, max_length=500)
+    extra: Optional[str] = Field(default=None, max_length=128)
+
+
 class RobotStatusUpdateRequest(BaseModel):
-    """Payload sent by ESP32-C3 to report hardware state and telemetry."""
+    """Payload sent by ESP32-S3 to report hardware state and telemetry."""
 
     device_id: str = Field(..., min_length=1, max_length=128)
     state: Literal[
@@ -100,14 +178,21 @@ class RobotStatusUpdateRequest(BaseModel):
         "error",
         "sleepy",
         "happy",
+        "dancing",
     ]
     mood: Optional[str] = Field(default=None, max_length=32)
+    face: Optional[str] = Field(default=None, max_length=32)
+    extra: Optional[str] = Field(default=None, max_length=32)
+    dance: Optional[str] = Field(default=None, max_length=32)
+    eye_color: Optional[str] = Field(default=None, max_length=32)
     wifi_rssi: Optional[int] = Field(default=None, ge=-120, le=0)
     ip_address: Optional[str] = Field(default=None, max_length=64)
     sample_rate: Optional[int] = Field(default=None, ge=8000, le=48000)
     mic_status: Optional[str] = Field(default=None, max_length=64)
     speaker_status: Optional[str] = Field(default=None, max_length=64)
     firmware_version: Optional[str] = Field(default=None, max_length=64)
+    mcu_board: Optional[str] = Field(default=None, max_length=64)
+    display_model: Optional[str] = Field(default=None, max_length=64)
 
 
 @dataclass(frozen=True)
@@ -398,6 +483,210 @@ def robot_text_to_speech(
     )
 
 
+@router.post("/robot/device-tts")
+def robot_device_tts(
+    payload: TextToSpeechRequest,
+    _token: str = Depends(require_device_auth),
+    _rate: None = Depends(apply_rate_limit),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Device-authenticated TTS endpoint used by ESP32-S3 to speak remote 'Say Something' commands."""
+    runtime_cfg = get_effective_config(db)
+    tts_res = synthesize_speech_pcm(
+        text=payload.text,
+        model=payload.model or runtime_cfg.tts_model,
+        voice=payload.voice or runtime_cfg.tts_voice,
+        instructions=payload.instructions or runtime_cfg.tts_instructions,
+        provider=runtime_cfg.provider,
+        emotion=payload.emotion or "happy",
+    )
+
+    headers = {
+        "Content-Length": str(len(tts_res.pcm_bytes)),
+        "X-Sample-Rate": "16000",
+        "X-Channels": "1",
+        "X-Bit-Depth": "16",
+        "X-Audio-Format": "pcm_s16le;rate=16000;channels=1",
+        "X-Robot-Mood": "SPEAKING",
+        "X-TTS-Model": tts_res.model,
+        "X-TTS-Voice": tts_res.voice,
+        "X-TTS-Emotion": tts_res.emotion,
+        "X-Processing-Ms": str(tts_res.latency_ms),
+    }
+    return Response(
+        content=tts_res.pcm_bytes,
+        media_type="application/octet-stream",
+        headers=headers,
+        status_code=status.HTTP_200_OK,
+    )
+
+
+@router.post("/robot/command")
+def enqueue_robot_command(
+    payload: RobotCommandRequest,
+    _dash: None = Depends(require_dashboard_auth),
+    _rate: None = Depends(apply_rate_limit),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Queue a deskbot command (face, extra, dance, say, eye_color) for the ESP32-S3."""
+    cleaned_device = payload.device_id.strip() or "ultron-esp32-01"
+    raw_value = payload.value.strip()
+    cmd_type = payload.command_type
+
+    face_update: Optional[str] = None
+    extra_update: Optional[str] = None
+    dance_update: Optional[str] = None
+    color_update: Optional[str] = None
+    mood_update: Optional[str] = None
+
+    if cmd_type == "face":
+        val = raw_value.lower()
+        if val not in VALID_FACES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported face '{raw_value}'.",
+            )
+        raw_value = val
+        face_update = val
+        mood_update = "IDLE" if val == "neutral" else val.upper()
+    elif cmd_type == "extra":
+        val = raw_value.lower()
+        if val not in VALID_EXTRAS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported extra '{raw_value}'.",
+            )
+        raw_value = val
+        extra_update = val
+    elif cmd_type == "dance":
+        val = raw_value.lower()
+        if val not in VALID_DANCES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported dance '{raw_value}'.",
+            )
+        raw_value = val
+        dance_update = val
+        if val == "stop":
+            face_update = "neutral"
+            mood_update = "IDLE"
+        else:
+            mood_update = "HAPPY"
+    elif cmd_type == "eye_color":
+        if not raw_value.startswith("#") or len(raw_value) not in (4, 7):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="eye_color must be a hex color like #6EE7B7.",
+            )
+        color_update = raw_value
+    elif cmd_type == "say":
+        if not raw_value:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Message to say cannot be empty.",
+            )
+
+    cmd = RobotCommand(
+        device_id=cleaned_device,
+        command_type=cmd_type,
+        value=raw_value,
+        extra=payload.extra.strip() if payload.extra else None,
+        status="pending",
+    )
+    db.add(cmd)
+    db.commit()
+    db.refresh(cmd)
+
+    device = upsert_device_status(
+        db=db,
+        device_id=cleaned_device,
+        mood=mood_update,
+        face=face_update,
+        extra=extra_update,
+        dance=dance_update,
+        eye_color=color_update,
+        touch_heartbeat=False,
+    )
+
+    realtime_bus.publish(
+        "robot_command",
+        {
+            "id": cmd.id,
+            "device_id": cleaned_device,
+            "command_type": cmd.command_type,
+            "value": cmd.value,
+            "face": device.face,
+            "extra": device.extra,
+            "dance": device.dance,
+            "eye_color": device.eye_color,
+        },
+    )
+
+    return {
+        "ok": True,
+        "command_id": cmd.id,
+        "device_id": cleaned_device,
+        "command_type": cmd.command_type,
+        "value": cmd.value,
+        "face": device.face,
+        "extra": device.extra,
+        "dance": device.dance,
+        "eye_color": device.eye_color,
+    }
+
+
+@router.get("/robot/commands/next")
+def poll_next_robot_command(
+    device_id: str = Query(default="ultron-esp32-01"),
+    _token: str = Depends(require_device_auth),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Device-authenticated endpoint polled by ESP32-S3 to fetch and acknowledge next pending command."""
+    cleaned_device = device_id.strip() or "ultron-esp32-01"
+    now = utcnow()
+    cutoff = now - timedelta(seconds=COMMAND_TTL_SECONDS)
+
+    # Expire stale commands so a freshly booted robot does not replay old clicks
+    stale = (
+        db.query(RobotCommand)
+        .filter(
+            RobotCommand.device_id == cleaned_device,
+            RobotCommand.status == "pending",
+            RobotCommand.created_at < cutoff,
+        )
+        .all()
+    )
+    for item in stale:
+        item.status = "expired"
+
+    cmd = (
+        db.query(RobotCommand)
+        .filter(
+            RobotCommand.device_id == cleaned_device,
+            RobotCommand.status == "pending",
+        )
+        .order_by(RobotCommand.id.asc())
+        .first()
+    )
+
+    if cmd is None:
+        if stale:
+            db.commit()
+        return {"has_command": False}
+
+    cmd.status = "dispatched"
+    cmd.dispatched_at = now
+    db.commit()
+
+    return {
+        "has_command": True,
+        "id": cmd.id,
+        "command_type": cmd.command_type,
+        "value": cmd.value,
+        "extra": cmd.extra,
+    }
+
+
 @router.post("/robot/status-update")
 def robot_status_update(
     payload: RobotStatusUpdateRequest,
@@ -405,7 +694,7 @@ def robot_status_update(
     _rate: None = Depends(apply_rate_limit),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Authenticated endpoint for ESP32-C3 to report its state, mood, and hardware telemetry."""
+    """Authenticated endpoint for ESP32-S3 to report its state, mood, expression, and hardware telemetry."""
     state_lower = payload.state.lower().strip()
     if state_lower not in VALID_ROBOT_STATES:
         raise HTTPException(
@@ -417,17 +706,35 @@ def robot_status_update(
     if mood_value not in VALID_MOODS:
         mood_value = STATE_TO_MOOD.get(state_lower, "IDLE")
 
+    face_value = payload.face.lower().strip() if payload.face else None
+    if face_value and face_value not in VALID_FACES:
+        face_value = None
+
+    extra_value = payload.extra.lower().strip() if payload.extra else None
+    if extra_value and extra_value not in VALID_EXTRAS:
+        extra_value = None
+
+    dance_value = payload.dance.lower().strip() if payload.dance else None
+    if dance_value and dance_value not in VALID_DANCES:
+        dance_value = None
+
     device = upsert_device_status(
         db=db,
         device_id=payload.device_id,
         state=state_lower,
         mood=mood_value,
+        face=face_value,
+        extra=extra_value,
+        dance=dance_value,
+        eye_color=payload.eye_color,
         wifi_rssi=payload.wifi_rssi,
         ip_address=payload.ip_address,
         sample_rate=payload.sample_rate,
         mic_status=payload.mic_status,
         speaker_status=payload.speaker_status,
         firmware_version=payload.firmware_version,
+        mcu_board=payload.mcu_board,
+        display_model=payload.display_model,
     )
 
     return {
@@ -435,6 +742,9 @@ def robot_status_update(
         "device_id": device.device_id,
         "state": device.state,
         "mood": device.mood,
+        "face": device.face,
+        "extra": device.extra,
+        "dance": device.dance,
         "last_heartbeat": device.last_heartbeat.isoformat() if device.last_heartbeat else None,
     }
 
@@ -503,6 +813,10 @@ def get_robot_status(
             "device_id": device.device_id if device else (device_id or "ultron-esp32-01"),
             "state": resolved_state,
             "mood": resolved_mood,
+            "face": device.face if device else "neutral",
+            "extra": device.extra if device else "none",
+            "dance": device.dance if device else "stop",
+            "eye_color": device.eye_color if device else "#6EE7B7",
             "last_heartbeat": last_heartbeat_iso,
             "last_interaction": last_interaction_iso,
             "wifi_rssi": device.wifi_rssi if device else None,
@@ -511,6 +825,8 @@ def get_robot_status(
             "mic_status": device.mic_status if device else "unreported",
             "speaker_status": device.speaker_status if device else "unreported",
             "firmware_version": device.firmware_version if device else None,
+            "mcu_board": device.mcu_board if device else "ESP32-S3",
+            "display_model": device.display_model if device else "GC9A01A 240x240",
         },
         "metrics": {
             "total_questions": int(total_questions),

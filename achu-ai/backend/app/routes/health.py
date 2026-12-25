@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.database.database import get_db
 from app.services.audio_converter import resolve_ffmpeg_binary
 from app.services.runtime_config import get_effective_config
+from app.services.text_to_speech import get_elevenlabs_pool_status
 
 router = APIRouter(prefix="/api", tags=["health"])
 
@@ -52,6 +53,7 @@ def health_check(db: Session = Depends(get_db)) -> dict:
         "device_auth_configured": settings.device_auth_configured,
         "ffmpeg_available": ffmpeg_available,
         "database_ok": database_ok,
+        "elevenlabs_pool": get_elevenlabs_pool_status(),
         "models": {
             "stt": runtime_cfg.stt_model if runtime_cfg else settings.openai_stt_model,
             "chat": runtime_cfg.chat_model if runtime_cfg else settings.openai_chat_model,

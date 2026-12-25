@@ -504,6 +504,150 @@ def test_chat_stream_emits_deltas_strips_emotion_and_persists_turn(client, monke
     assert len(convo.json()["messages"]) == 2
 
 
+def test_elevenlabs_multi_key_credit_failover_and_pool_reset(client, monkeypatch) -> None:
+    from app.config import get_settings
+
+    key1 = "sk_key_one_exhausted_0001"
+    key2 = "sk_key_two_healthy_0002"
+    key3 = "sk_key_three_backup_0003"
+    monkeypatch.setenv("ELEVENLABS_API_KEYS", f"{key1},{key2},{key3}")
+    get_settings.cache_clear()
+
+    used_keys: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, code: int, content: bytes, text: str = "") -> None:
+            self.status_code = code
+            self.content = content
+            self.text = text
+
+    class _FakePool:
+        def post(self, _url, **kwargs):
+            k = kwargs["headers"]["xi-api-key"]
+            used_keys.append(k)
+            if k == key1:
+                return _FakeResp(
+                    401,
+                    b"",
+                    '{"detail":{"status":"quota_exceeded","message":"This request exceeds your quota"}}',
+                )
+            return _FakeResp(200, b"\x01\x00" * 1600, "")
+
+    monkeypatch.setattr("app.services.text_to_speech.get_http_client", lambda: _FakePool())
+
+    r1 = client.post(
+        "/api/robot/text-to-speech",
+        json={"text": "Testing failover.", "voice": "JBFqnCBsd6RMkjVDRZzb", "model": "eleven_turbo_v2_5"},
+    )
+    assert r1.status_code == 200
+    assert used_keys == [key1, key2]
+
+    # Second request should jump straight to healthy key2 without retrying exhausted key1
+    r2 = client.post(
+        "/api/robot/text-to-speech",
+        json={"text": "Second turn.", "voice": "JBFqnCBsd6RMkjVDRZzb", "model": "eleven_turbo_v2_5"},
+    )
+    assert r2.status_code == 200
+    assert used_keys == [key1, key2, key2]
+
+    # Settings must expose masked pool status without leaking full keys
+    st = client.get("/api/settings").json()
+    assert key1 not in str(st)
+    assert key2 not in str(st)
+    assert st["elevenlabs_pool"]["total_keys"] == 3
+    assert st["elevenlabs_pool"]["available_keys"] == 2
+    assert st["elevenlabs_pool"]["exhausted_keys"] == 1
+    assert st["elevenlabs_pool"]["active_key_index"] == 2
+
+    # Reset pool clears cooldowns
+    reset = client.post("/api/settings/elevenlabs/reset").json()
+    assert reset["elevenlabs_pool"]["available_keys"] == 3
+    assert reset["elevenlabs_pool"]["exhausted_keys"] == 0
+
+
+def test_elevenlabs_all_keys_exhausted_falls_back_to_edge_tts(client, monkeypatch) -> None:
+    from app.config import get_settings
+
+    monkeypatch.setenv("ELEVENLABS_API_KEYS", "sk_dead_key_0001,sk_dead_key_0002")
+    get_settings.cache_clear()
+
+    class _QuotaResp:
+        status_code = 402
+        content = b""
+        text = '{"detail":{"status":"quota_exceeded","message":"Out of credits"}}'
+
+    class _DeadPool:
+        def post(self, *_args, **_kwargs):
+            return _QuotaResp()
+
+    monkeypatch.setattr("app.services.text_to_speech.get_http_client", lambda: _DeadPool())
+    monkeypatch.setattr("app.services.text_to_speech._run_edge_tts_sync", lambda _t, _v: b"fake-mp3")
+    monkeypatch.setattr(
+        "app.services.text_to_speech.convert_audio_to_pcm",
+        lambda _b, input_format="mp3": b"\x03\x00" * 1000,
+    )
+
+    resp = client.post(
+        "/api/robot/text-to-speech",
+        json={"text": "Fallback to edge.", "voice": "JBFqnCBsd6RMkjVDRZzb", "model": "eleven_turbo_v2_5"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["x-tts-model"] == "edge-tts"
+    assert len(resp.content) == 2000
+
+
+def test_deskbot_command_queue_polling_and_device_tts(client, monkeypatch) -> None:
+    fake_ai = _FakeOpenAIClient()
+    monkeypatch.setattr("app.services.text_to_speech.get_openai_client", lambda: fake_ai)
+
+    # Queue face, extra, dance, and say commands from dashboard
+    c1 = client.post("/api/robot/command", json={"device_id": "ultron-esp32-01", "command_type": "face", "value": "laughing"})
+    assert c1.status_code == 200
+    assert c1.json()["face"] == "laughing"
+
+    c2 = client.post("/api/robot/command", json={"device_id": "ultron-esp32-01", "command_type": "extra", "value": "hearts"})
+    assert c2.status_code == 200
+    assert c2.json()["extra"] == "hearts"
+
+    c3 = client.post("/api/robot/command", json={"device_id": "ultron-esp32-01", "command_type": "dance", "value": "robo_boogie"})
+    assert c3.status_code == 200
+    assert c3.json()["dance"] == "robo_boogie"
+
+    c4 = client.post("/api/robot/command", json={"device_id": "ultron-esp32-01", "command_type": "say", "value": "Good morning!"})
+    assert c4.status_code == 200
+
+    # Status reflects new deskbot state without falsely setting online=True
+    st = client.get("/api/robot/status").json()
+    assert st["robot"]["online"] is False
+    assert st["robot"]["face"] == "laughing"
+    assert st["robot"]["extra"] == "hearts"
+    assert st["robot"]["dance"] == "robo_boogie"
+
+    # Polling requires device token
+    unauth = client.get("/api/robot/commands/next?device_id=ultron-esp32-01")
+    assert unauth.status_code == 401
+
+    headers = {"X-Device-Token": "device-secret-token-abcdef"}
+    polled = [
+        client.get("/api/robot/commands/next?device_id=ultron-esp32-01", headers=headers).json()
+        for _ in range(5)
+    ]
+    assert [p["command_type"] for p in polled[:4]] == ["face", "extra", "dance", "say"]
+    assert [p["value"] for p in polled[:4]] == ["laughing", "hearts", "robo_boogie", "Good morning!"]
+    assert polled[4]["has_command"] is False
+
+    # Device TTS endpoint requires device token and returns raw 16kHz PCM
+    unauth_tts = client.post("/api/robot/device-tts", json={"text": "Good morning!"})
+    assert unauth_tts.status_code == 401
+
+    dev_tts = client.post("/api/robot/device-tts", headers=headers, json={"text": "Good morning!"})
+    assert dev_tts.status_code == 200
+    assert dev_tts.headers["content-type"] == "application/octet-stream"
+    assert len(dev_tts.content) > 0
+    assert not dev_tts.content.startswith(b"RIFF")
+
+
+
 
 
 

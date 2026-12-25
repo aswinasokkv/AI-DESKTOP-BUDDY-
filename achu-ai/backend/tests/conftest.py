@@ -43,6 +43,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-super-secret-key-9999")
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("ELEVENLABS_API_KEY", "")
+    monkeypatch.setenv("ELEVENLABS_API_KEYS", "")
     monkeypatch.setenv("SERPER_API_KEY", "")
     monkeypatch.setenv("DEVICE_AUTH_TOKEN", "device-secret-token-abcdef")
     monkeypatch.setenv("DASHBOARD_ACCESS_TOKEN", "")
@@ -52,10 +53,12 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from app.config import get_settings
     from app.database.database import init_db, reset_engine
     from app.security.authentication import rate_limiter
+    from app.services.text_to_speech import reset_elevenlabs_key_pool
 
     get_settings.cache_clear()
     reset_engine()
     rate_limiter.reset()
+    reset_elevenlabs_key_pool()
     init_db()
 
     from app.main import app
@@ -66,3 +69,4 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     reset_engine()
     get_settings.cache_clear()
     rate_limiter.reset()
+    reset_elevenlabs_key_pool()

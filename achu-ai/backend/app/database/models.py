@@ -73,17 +73,38 @@ class DeviceStatus(Base):
     device_id: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
     state: Mapped[str] = mapped_column(String(32), default="offline", nullable=False)
     mood: Mapped[str] = mapped_column(String(32), default="IDLE", nullable=False)
+    face: Mapped[str] = mapped_column(String(32), default="neutral", nullable=False)
+    extra: Mapped[str] = mapped_column(String(32), default="none", nullable=False)
+    dance: Mapped[str] = mapped_column(String(32), default="stop", nullable=False)
+    eye_color: Mapped[str] = mapped_column(String(32), default="#6EE7B7", nullable=False)
     wifi_rssi: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     sample_rate: Mapped[int] = mapped_column(Integer, default=16000, nullable=False)
     mic_status: Mapped[str] = mapped_column(String(64), default="unknown", nullable=False)
     speaker_status: Mapped[str] = mapped_column(String(64), default="unknown", nullable=False)
     firmware_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    mcu_board: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    display_model: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     last_heartbeat: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_interaction: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
+
+
+class RobotCommand(Base):
+    """Queued remote deskbot commands (face, extra, dance, say) polled by the ESP32-S3."""
+
+    __tablename__ = "robot_commands"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_id: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    command_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    extra: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="pending", index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    dispatched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AppSetting(Base):

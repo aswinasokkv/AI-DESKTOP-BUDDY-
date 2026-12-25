@@ -44,14 +44,17 @@ def redact_secrets(text: str) -> str:
         return text
     settings = get_settings()
     scrubbed = str(text)
-    for secret in (
+    secrets_to_scrub = [
         settings.openai_api_key,
         settings.gemini_api_key,
         settings.elevenlabs_api_key,
+        settings.elevenlabs_api_keys,
+        *settings.elevenlabs_api_key_list,
         settings.serper_api_key,
         settings.device_auth_token,
         settings.dashboard_access_token,
-    ):
+    ]
+    for secret in secrets_to_scrub:
         val = (secret or "").strip()
         if val and len(val) >= 6:
             scrubbed = scrubbed.replace(val, "[REDACTED]")

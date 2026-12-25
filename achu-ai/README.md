@@ -1,14 +1,13 @@
 # ACHU AI Control Center — ULTRON AI Cloud Voice Robot
 
-Complete cloud backend, futuristic React control dashboard, and ESP32-C3 Super Mini firmware for **ULTRON AI / ACHU AI**, a bilingual (English and Malayalam) Wi-Fi voice assistant robot.
+Complete cloud backend, futuristic React control dashboard, and **ESP32-S3 V4** firmware (with **GC9A01A 240×240 Round Color TFT**) for **ULTRON AI / ACHU AI**, a bilingual (English and Malayalam) Wi-Fi voice assistant deskbot.
 
 ```
-INMP441 Mic -> ESP32-C3 (I2S RX WAV) -> HTTPS Cloud API (/api/robot/ask)
-  -> OpenAI STT (gpt-4o-mini-transcribe)
-  -> OpenAI Responses API (gpt-4.1-mini + SQLite Memory)
-  -> OpenAI TTS (gpt-4o-mini-tts)
-  -> FFmpeg (16 kHz, Mono, Signed 16-bit Little-Endian Raw PCM)
-  -> ESP32-C3 (I2S TX) -> MAX98357A -> 8-Ohm Speaker
+INMP441 Mic -> ESP32-S3 (Shared I2S0 RX WAV) -> HTTPS Cloud API (/api/robot/ask)
+  -> Gemini / OpenAI STT + Chat (+ SQLite Memory + Google Search)
+  -> ElevenLabs TTS (Multi-Key Auto Credit Failover -> Edge-TTS Fallback)
+  -> 16 kHz, Mono, Signed 16-bit Little-Endian Raw PCM
+  -> ESP32-S3 (Shared I2S0 TX) -> MAX98357A -> 8-Ohm Speaker + GC9A01A Round TFT
 ```
 
 ---
@@ -173,33 +172,31 @@ pytest -v
 
 ---
 
-## 7. Connecting the ESP32-C3 Robot
+## 7. Connecting the ESP32-S3 V4 Deskbot
 
-### Exact Pin Assignments (ESP32-C3 Super Mini)
+### Exact Pin Assignments (ESP32-S3 V4)
 
 | Component | Signal | GPIO / Value |
 |---|---|---|
-| INMP441 Mic | SCK | GPIO 4 |
-| INMP441 Mic | WS | GPIO 5 |
-| INMP441 Mic | SD | GPIO 6 |
-| INMP441 Mic | L/R, VDD, GND | GND, 3.3V, GND |
-| MAX98357A Amp | BCLK | GPIO 0 |
-| MAX98357A Amp | LRC | GPIO 1 |
-| MAX98357A Amp | DIN | GPIO 3 |
-| MAX98357A Amp | VIN, GND | 5V, Common GND |
-| SSD1306 OLED | SDA | GPIO 8 |
-| SSD1306 OLED | SCL | GPIO 9 |
-| SSD1306 OLED | I2C Address | `0x3C` (128x64) |
+| GC9A01A Round TFT (240×240 SPI) | SCLK | GPIO 12 |
+| GC9A01A Round TFT (240×240 SPI) | MOSI | GPIO 11 |
+| GC9A01A Round TFT (240×240 SPI) | DC | GPIO 9 |
+| GC9A01A Round TFT (240×240 SPI) | CS | GPIO 10 |
+| GC9A01A Round TFT (240×240 SPI) | RST | GPIO 8 |
+| INMP441 Mic (Shared I2S0 RX) | SD | GPIO 16 |
+| MAX98357A Amp (Shared I2S0 TX) | DIN | GPIO 17 |
+| Shared I2S Clocks | WS / LRC | GPIO 13 |
+| Shared I2S Clocks | BCLK / SCK | GPIO 14 |
 | TTP223 Touch | OUT | GPIO 7 |
 
 ### Flashing Firmware
 1. Open `achu-ai/firmware/achu_ai_robot.ino` in Arduino IDE.
-2. Install ESP32 board support (`esp32` by Espressif) and select **ESP32C3 Dev Module** (enable **USB CDC On Boot** if using Serial Monitor over USB).
-3. Install libraries: **Adafruit GFX Library**, **Adafruit SSD1306**, **ArduinoJson**.
-4. Update `WIFI_SSID`, `WIFI_PASSWORD`, `BACKEND_BASE_URL`, and `DEVICE_AUTH_TOKEN` (must match your Render `DEVICE_AUTH_TOKEN`).
-5. Upload to ESP32-C3:
-   - **Short tap** on TTP223 (GPIO 7): starts `LISTENING`, records up to 4 seconds (tap again early to finish), sends WAV to `/api/robot/ask`, shows `THINKING`, then streams 16 kHz mono s16le PCM to MAX98357A while displaying `SPEAKING` / `HAPPY` mood on OLED.
-   - **Long press (>1.4s)**: starts a fresh conversation `session_id`.
+2. Install ESP32 board support (`esp32` by Espressif) and select **ESP32S3 Dev Module** (enable PSRAM if your module has OPI/QSPI PSRAM).
+3. Install libraries: **Adafruit GFX Library** and **Adafruit GC9A01A** (WiFi, WebServer, ESPmDNS, HTTPClient are built in).
+4. Update `WIFI_SSID`, `WIFI_PASSWORD`, `BACKEND_URL`, and `DEVICE_TOKEN` (must match your Render `DEVICE_AUTH_TOKEN`).
+5. Upload to ESP32-S3:
+   - **Touch sensor (GPIO 7)**: records 3s audio at 16 kHz, sends WAV to `/api/robot/ask`, streams 16 kHz mono PCM to MAX98357A, and displays expressive faces on the GC9A01A round TFT.
+   - **Deskbot Control UI**: control all 17 faces, 8 extras, 5 dance party animations, and "Say Something" directly from the **Hardware** tab in the web dashboard OR locally on your Wi-Fi at `http://ultron.local`.
 
 ---
 

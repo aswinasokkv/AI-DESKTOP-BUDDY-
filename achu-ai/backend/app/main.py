@@ -39,13 +39,14 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version="1.0.0",
-    description="Cloud voice pipeline and control center backend for ULTRON AI / ACHU AI ESP32-C3 robot.",
+    description="Cloud voice pipeline and control center backend for ULTRON AI / ACHU AI ESP32-S3 deskbot.",
     lifespan=lifespan,
 )
 
 _UNCOMPRESSED_PATHS = {
     "/api/robot/ask",
     "/api/robot/text-to-speech",
+    "/api/robot/device-tts",
     "/api/robot/events",
     "/api/chat/stream",
 }

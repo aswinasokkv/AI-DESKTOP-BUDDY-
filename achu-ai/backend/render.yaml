@@ -17,6 +17,8 @@ services:
         sync: false
       - key: ELEVENLABS_API_KEY
         sync: false
+      - key: ELEVENLABS_API_KEYS
+        sync: false
       - key: ELEVENLABS_VOICE_ID
         value: JBFqnCBsd6RMkjVDRZzb
       - key: ELEVENLABS_MODEL_ID

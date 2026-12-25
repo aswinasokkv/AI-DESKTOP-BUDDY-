@@ -120,17 +120,24 @@ def record_conversation_turn(
 def upsert_device_status(
     db: Session,
     device_id: str,
-    state: str,
+    state: Optional[str] = None,
     mood: Optional[str] = None,
+    face: Optional[str] = None,
+    extra: Optional[str] = None,
+    dance: Optional[str] = None,
+    eye_color: Optional[str] = None,
     wifi_rssi: Optional[int] = None,
     ip_address: Optional[str] = None,
     sample_rate: Optional[int] = None,
     mic_status: Optional[str] = None,
     speaker_status: Optional[str] = None,
     firmware_version: Optional[str] = None,
+    mcu_board: Optional[str] = None,
+    display_model: Optional[str] = None,
     mark_interaction: bool = False,
+    touch_heartbeat: bool = True,
 ) -> DeviceStatus:
-    """Create or update telemetry for the specified robot device_id."""
+    """Create or update telemetry and expression state for the specified robot device_id."""
     cleaned_id = device_id.strip() or "ultron-esp32-01"
     device = (
         db.query(DeviceStatus)
@@ -139,21 +146,38 @@ def upsert_device_status(
     )
     now = utcnow()
     if device is None:
+        resolved_state = state or ("idle" if touch_heartbeat else "offline")
         device = DeviceStatus(
             device_id=cleaned_id,
-            state=state,
-            mood=mood or state.upper(),
+            state=resolved_state,
+            mood=mood or resolved_state.upper(),
+            face=face or "neutral",
+            extra=extra or "none",
+            dance=dance or "stop",
+            eye_color=eye_color or "#6EE7B7",
             sample_rate=sample_rate or 16000,
             mic_status=mic_status or "ready",
             speaker_status=speaker_status or "ready",
-            last_heartbeat=now,
+            mcu_board=mcu_board,
+            display_model=display_model,
+            last_heartbeat=now if touch_heartbeat else None,
         )
         db.add(device)
     else:
-        device.state = state
+        if state is not None:
+            device.state = state
         if mood:
             device.mood = mood
-        device.last_heartbeat = now
+        if face is not None:
+            device.face = face
+        if extra is not None:
+            device.extra = extra
+        if dance is not None:
+            device.dance = dance
+        if eye_color is not None:
+            device.eye_color = eye_color
+        if touch_heartbeat:
+            device.last_heartbeat = now
 
     if wifi_rssi is not None:
         device.wifi_rssi = wifi_rssi
@@ -167,6 +191,10 @@ def upsert_device_status(
         device.speaker_status = speaker_status
     if firmware_version is not None:
         device.firmware_version = firmware_version
+    if mcu_board is not None:
+        device.mcu_board = mcu_board
+    if display_model is not None:
+        device.display_model = display_model
     if mark_interaction:
         device.last_interaction = now
 
@@ -179,6 +207,10 @@ def upsert_device_status(
             "device_id": device.device_id,
             "state": device.state,
             "mood": device.mood,
+            "face": device.face,
+            "extra": device.extra,
+            "dance": device.dance,
+            "eye_color": device.eye_color,
             "wifi_rssi": device.wifi_rssi,
             "last_heartbeat": device.last_heartbeat.isoformat() if device.last_heartbeat else None,
         },

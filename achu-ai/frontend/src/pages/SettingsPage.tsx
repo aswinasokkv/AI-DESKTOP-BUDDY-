@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, KeyRound, Save, ShieldCheck } from "lucide-react";
+import { CheckCircle2, KeyRound, RefreshCw, Save, ShieldCheck } from "lucide-react";
 import { AnimatedIcon } from "../components/AnimatedIcon";
 import { AnimatedText } from "../components/AnimatedText";
 import { useSectionMotion } from "../hooks/useSectionMotion";
@@ -28,8 +28,24 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
   );
 
   const [saving, setSaving] = useState(false);
+  const [resettingKeys, setResettingKeys] = useState(false);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const handleResetElevenLabsPool = async () => {
+    setResettingKeys(true);
+    setError(null);
+    setSavedBanner(null);
+    try {
+      const updated = await api.resetElevenLabsPool();
+      onSettingsUpdated(updated);
+      setSavedBanner("ElevenLabs API key cooldowns reset — all keys ready for failover.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reset ElevenLabs key pool.");
+    } finally {
+      setResettingKeys(false);
+    }
+  };
 
   useEffect(() => {
     if (!settings) return;
@@ -259,6 +275,57 @@ export function SettingsPage({ settings, onSettingsUpdated }: SettingsPageProps)
             </div>
             <p className="text-xs leading-relaxed text-zinc-400">
               All API credentials stay in backend server environment variables and are never returned to the browser or ESP32.
+            </p>
+          </div>
+
+          {/* ElevenLabs Multi-Key Credit Failover Pool */}
+          <div className="glass-subpanel space-y-2.5 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-zinc-200">
+                ElevenLabs Credit Failover Pool
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11px] text-sky-300">
+                  {settings?.elevenlabs_pool?.available_keys ?? 0}/
+                  {settings?.elevenlabs_pool?.total_keys ?? 0} Ready
+                </span>
+                <button
+                  type="button"
+                  disabled={resettingKeys}
+                  onClick={() => void handleResetElevenLabsPool()}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.05] px-2.5 py-1 text-[10px] text-zinc-200 transition hover:border-sky-400/40 hover:text-white disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>{resettingKeys ? "Resetting..." : "Reset Pool"}</span>
+                </button>
+              </div>
+            </div>
+
+            {settings?.elevenlabs_pool && settings.elevenlabs_pool.keys.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {settings.elevenlabs_pool.keys.map((k) => (
+                  <span
+                    key={k.index}
+                    className={`rounded-lg border px-2 py-1 font-mono text-[10px] ${
+                      k.status === "active"
+                        ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
+                        : k.status === "exhausted"
+                        ? "border-rose-400/40 bg-rose-500/15 text-rose-300"
+                        : "border-white/[0.1] bg-white/[0.04] text-zinc-300"
+                    }`}
+                  >
+                    #{k.index} {k.masked} · {k.status}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="font-mono text-[11px] text-zinc-400">
+                No ElevenLabs keys configured (using Edge-TTS fallback).
+              </p>
+            )}
+
+            <p className="text-[11px] leading-relaxed text-zinc-400">
+              Automatically rotates to the next key in <code className="text-zinc-200">ELEVENLABS_API_KEYS</code> when credits run out, and falls back to Edge-TTS if all keys are depleted.
             </p>
           </div>
 

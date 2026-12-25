@@ -110,9 +110,9 @@ export function OverviewPage({
       online: Boolean(health?.ffmpeg_available),
     },
     {
-      code: "C3",
+      code: "S3",
       name: robot?.device_id || "ultron-esp32-01",
-      subtitle: "ESP32-C3 Robot",
+      subtitle: "ESP32-S3 · GC9A01A TFT",
       metric: (robot?.state || "offline").toUpperCase(),
       delta: robot?.online ? "+Linked" : "Standby",
       online: Boolean(robot?.online),
@@ -259,6 +259,9 @@ export function OverviewPage({
                 mood={robot?.mood || "IDLE"}
                 state={robot?.state || "offline"}
                 online={robot?.online ?? false}
+                face={robot?.face}
+                extra={robot?.extra}
+                dance={robot?.dance}
               />
             </div>
 
@@ -425,7 +428,7 @@ export function OverviewPage({
           <div className="mt-4 flex items-center justify-between text-[11px] text-zinc-400">
             <span className="inline-flex items-center gap-1.5">
               <AnimatedIcon icon={Cpu} mode="pulse" className="h-3.5 w-3.5 text-[#C4A7E7]" />
-              <span>INMP441 + MAX98357A</span>
+              <span>ESP32-S3 · GC9A01A · I2S0</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <AnimatedIcon icon={Globe} mode="spin" className="h-3.5 w-3.5 text-[#C4A7E7]" />
